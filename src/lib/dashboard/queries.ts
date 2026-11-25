@@ -14,8 +14,8 @@ const APPROVALS_LIMIT = 10;
 const STREAK_LIMIT_DAYS = 365;
 
 // Full household history is required for cadence eligibility and Manage progress.
-export const getHouseholdAssignedTasks = (householdId: string) =>
-	prisma.assignedTask.findMany({
+export const getHouseholdAssignedTasks = (householdId: string, db: Pick<typeof prisma, "assignedTask"> = prisma) =>
+	db.assignedTask.findMany({
 		where: {
 			householdId,
 			status: "ACTIVE",

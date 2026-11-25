@@ -25,12 +25,14 @@ import { formatCadenceInterval, getBucketLabels } from "@/lib/assignedTasksCaden
 import { type DateFormat, formatDateTime, type TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import type { DurationKey } from "@/lib/points";
+import { getTodoTaskAnchor } from "@/lib/tasks/href";
 import { trpc } from "@/lib/trpc/react";
 
 export type AssignedTaskEntry = {
 	id: string;
 	group: "mine" | "open" | "others";
 	assignedToOther: boolean;
+	assigneeId: string | null;
 	assigneeLabel: string | null;
 	state: "available" | "awaitingApproval";
 	pendingCompleters: Array<string | null>;
@@ -138,7 +140,7 @@ export const AssignedTaskTable = ({
 						backgroundImage: `linear-gradient(to right, rgb(255 255 255 / 0.05) ${progressValue}%, transparent ${progressValue}%)`,
 					};
 					return (
-						<TableRow key={entry.id} style={isMobile ? bgStyle : undefined}>
+						<TableRow id={getTodoTaskAnchor(entry.id)} key={entry.id} style={isMobile ? bgStyle : undefined}>
 							<TableCell className="break-words">
 								<div className="flex flex-col gap-1">
 									<span className="font-semibold">{entry.label}</span>

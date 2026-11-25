@@ -8,8 +8,8 @@ import { applyUserPresetOrdering } from "@/lib/presetTaskOrdering";
 import { getSharedPresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
 
-export const getTaskSuggestions = (householdId: string) =>
-	prisma.presetTask.findMany({
+export const getTaskSuggestions = (householdId: string, db: Pick<typeof prisma, "presetTask"> = prisma) =>
+	db.presetTask.findMany({
 		where: getSharedPresetWhere(householdId),
 		select: { id: true, label: true },
 		orderBy: [{ label: "asc" }, { id: "asc" }],
@@ -21,14 +21,16 @@ export const getTasksTodoData = async ({
 	userId,
 	now = new Date(),
 	timeZone,
+	db = prisma,
 }: {
 	householdId: string;
 	actingUserId: string;
 	userId: string;
 	now?: Date;
 	timeZone: string;
+	db?: Pick<typeof prisma, "assignedTask">;
 }) => {
-	const tasks = await getHouseholdAssignedTasks(householdId);
+	const tasks = await getHouseholdAssignedTasks(householdId, db);
 	return buildAssignedTaskEntries({
 		tasks: tasks.filter((task) => userId === "all" || task.assignedToId === userId || task.assignedToId === null),
 		userId: actingUserId,

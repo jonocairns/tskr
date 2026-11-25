@@ -19,6 +19,7 @@ import {
 	requireSharedTaskPreset,
 } from "@/server/assignedTaskCreation";
 import { ensureAssignedTaskCapacity, getAssignedTaskStatus, lockAssignedTask } from "@/server/assignedTaskState";
+import { mcpTaskCredentialsRouter } from "@/server/mcpTaskCredentials";
 import { notifyTaskCompleted, writePresetCompletion } from "@/server/presetCompletion";
 import { approverProcedure, householdProcedure, router } from "@/server/trpc";
 
@@ -95,6 +96,8 @@ const buildAssignedTaskData = (
 });
 
 export const assignedTasksRouter = router({
+	mcpCredentials: mcpTaskCredentialsRouter,
+
 	createPersonal: householdProcedure(createPersonalTaskSchema).mutation(async ({ ctx, input }) => {
 		const householdId = ctx.household.id;
 		const userId = ctx.session.user.id;

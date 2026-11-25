@@ -88,6 +88,7 @@ export const buildAssignedTaskEntries = ({
 				id: task.id,
 				group: !task.assignedTo ? "open" : task.assignedTo.id === groupUserId ? "mine" : "others",
 				assignedToOther: Boolean(task.assignedTo) && task.assignedTo?.id !== userId,
+				assigneeId: task.assignedTo?.id ?? null,
 				assigneeLabel: task.assignedTo?.name ?? task.assignedTo?.email ?? null,
 				state: state.isActive ? "available" : "awaitingApproval",
 				pendingCompleters: Array.from(pendingUsers.values()),

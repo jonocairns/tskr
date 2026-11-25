@@ -12,6 +12,12 @@ enum HouseholdRole {
   DOER
 }
 
+enum McpTaskScope {
+  READ
+  ADD_SELF
+  ASSIGN
+}
+
 enum ApprovalOverride {
   REQUIRE
   SKIP
@@ -211,11 +217,23 @@ model HouseholdMember {
   joinedAt                 DateTime      @default(now())
   household                Household     @relation(fields: [householdId], references: [id], onDelete: Cascade)
   user                     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mcpTaskCredentials       McpTaskCredential[]
 
   @@unique([householdId, userId])
   @@index([householdId])
   @@index([userId])
   @@index([householdId, role])
+}
+
+model McpTaskCredential {
+  id           String          @id @default(cuid())
+  membershipId String
+  membership   HouseholdMember @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  tokenHash    String          @unique
+  scope        McpTaskScope
+  revokedAt    DateTime?
+
+  @@index([membershipId])
 }
 
 model HouseholdInvite {

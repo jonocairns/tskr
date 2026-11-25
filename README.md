@@ -16,6 +16,7 @@ More screenshots: [Assignments](screenshots/assignments.png), [Household](screen
 - Keep an audit trail and leaderboard to stay aligned.
 - Organize by household with role-based access.
 - Add tasks automatically with the [Home Assistant integration](docs/home-assistant.md).
+- [List and add tasks from a local MCP client](docs/local-mcp.md).
 
 ## Assignment cycles
 

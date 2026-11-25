@@ -67,6 +67,7 @@ let root: Root;
 const entry = (group: AssignedTaskEntry["group"], overrides: Partial<AssignedTaskEntry> = {}) => ({
 	id: group,
 	assignedToOther: group === "others",
+	assigneeId: null,
 	group,
 	label: group,
 	assigneeLabel: "Sam",
