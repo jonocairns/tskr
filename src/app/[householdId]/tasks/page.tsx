@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { PageShell } from "@/components/PageShell";
 import { QuickAddTask } from "@/components/QuickAddTask";
 import { RewardProgressBadge } from "@/components/RewardProgressBadge";
+import { TaskTimingDetails } from "@/components/TaskTimingDetails";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
 import { WeekViewRangeControls } from "@/components/WeekViewRangeControls";
 import { WeekViewTimeline } from "@/components/WeekViewTimeline";
@@ -16,7 +17,7 @@ import { prisma } from "@/lib/prisma";
 import { getRewardBadgeData } from "@/lib/rewardBadgeData";
 import { getHouseholdContext } from "@/lib/serverAuth";
 import { buildTasksHref, getSingleSearchParamValue, resolveTasksTab, type TasksSearchParams } from "@/lib/tasks/href";
-import { getTaskSuggestions, getTasksManageData, getTasksTodoData } from "@/lib/tasks/queries";
+import { getTaskSuggestions, getTasksManageData, getTasksTodoPageData } from "@/lib/tasks/queries";
 import { cn } from "@/lib/utils";
 import { parseWeekViewRange } from "@/lib/week-view/buildTimeline";
 import { getWeekViewMemberCookieName, resolveWeekViewMember } from "@/lib/week-view/memberFilter";
@@ -83,10 +84,10 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 					...settings,
 				})
 			: null;
-	const [todoEntries, taskSuggestions] =
+	const [todoData, taskSuggestions] =
 		tab === "todo"
 			? await Promise.all([
-					getTasksTodoData({
+					getTasksTodoPageData({
 						householdId,
 						actingUserId: userId,
 						userId: selectedUserId,
@@ -94,7 +95,7 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 					}),
 					getTaskSuggestions(householdId),
 				])
-			: [[], []];
+			: [null, []];
 	const manageData =
 		tab === "manage" ? await getTasksManageData({ householdId, userId, timeZone: settings.timeZone }) : null;
 	const memberOptions = [
@@ -184,6 +185,7 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 					presets={manageData.presets}
 					tasks={manageData.tasks}
 					currentUserId={userId}
+					timingFormats={settings}
 				/>
 			) : doneData ? (
 				<WeekViewTimeline
@@ -205,10 +207,24 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 					<CardHeader>{controls}</CardHeader>
 					<CardContent className="space-y-6">
 						<QuickAddTask householdId={householdId} suggestions={taskSuggestions} />
+						{todoData?.hiddenOwnTasks.length ? (
+							<details className="space-y-2 text-sm">
+								<summary className="w-fit cursor-pointer font-medium">{t("My scheduled tasks")}</summary>
+								<ul>
+									{todoData.hiddenOwnTasks.map((task) => (
+										<li key={task.id} className="flex flex-wrap items-center gap-2">
+											{task.label}
+											<TaskTimingDetails householdId={householdId} {...task} {...settings} />
+										</li>
+									))}
+								</ul>
+							</details>
+						) : null}
 						<AssignedTaskTable
 							householdId={householdId}
-							entries={todoEntries}
+							entries={todoData?.entries ?? []}
 							canSaveToQuickLog={canSaveToQuickLog}
+							showTimingDetails
 							mineLabel={
 								selectedUserId !== "all" && selectedUserId !== userId
 									? members.find((member) => member.id === selectedUserId)?.name
@@ -220,7 +236,7 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 					</CardContent>
 				</Card>
 			)}
-			<LiveRefresh householdId={householdId} enabled={tab !== "manage"} />
+			<LiveRefresh householdId={householdId} enabled={tab !== "manage"} taskTimingRefreshAt={todoData?.refreshAt} />
 		</PageShell>
 	);
 };

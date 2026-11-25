@@ -3,12 +3,17 @@ import "server-only";
 import type { AssignedTask } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 
-import { computeAssignedTaskState } from "@/lib/assignedTasks";
+import {
+	computeAssignedTaskState,
+	getAssignedTaskEligibility,
+	isAssignedTaskInWindow,
+	type TaskEligibilityConfig,
+} from "@/lib/assignedTasks";
 import type { prisma } from "@/lib/prisma";
 
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
-type TaskConfig = Pick<AssignedTask, "id" | "isRecurring" | "cadenceTarget" | "cadenceIntervalMinutes">;
+type TaskConfig = TaskEligibilityConfig & { id: string };
 
 export const lockAssignedTask = async (tx: TransactionClient, id: string, householdId: string) => {
 	// SQLite transactions start deferred. Take the write lock before reading capacity,
@@ -22,13 +27,16 @@ export const hasAssignedTaskCapacity = async ({
 	householdId,
 	at,
 	timeZone,
+	resubmitting = false,
 }: {
 	tx: TransactionClient;
 	task: TaskConfig;
 	householdId: string;
 	at: Date;
 	timeZone: string;
+	resubmitting?: boolean;
 }) => {
+	if (!resubmitting && !isAssignedTaskInWindow(task, at)) return false;
 	const logs = await tx.pointLog.findMany({
 		where: {
 			assignedTaskId: task.id,
@@ -38,11 +46,16 @@ export const hasAssignedTaskCapacity = async ({
 		},
 		select: { createdAt: true },
 	});
-	const state = computeAssignedTaskState({ task, logs, now: at, timeZone });
+	// The original submission already passed its window check. Keep its cadence and occurrence on resubmission.
+	const computeState = resubmitting ? computeAssignedTaskState : getAssignedTaskEligibility;
+	const state = computeState({ task, logs, now: at, timeZone });
 	return state.isActive;
 };
 
 export const ensureAssignedTaskCapacity = async (args: Parameters<typeof hasAssignedTaskCapacity>[0]) => {
+	if (!args.resubmitting && !isAssignedTaskInWindow(args.task, args.at)) {
+		throw new TRPCError({ code: "BAD_REQUEST", message: "Task is not available at this time" });
+	}
 	if (!(await hasAssignedTaskCapacity(args))) {
 		throw new TRPCError({ code: "BAD_REQUEST", message: "Task already completed for this cadence" });
 	}

@@ -52,7 +52,12 @@ test("archive migration upgrades existing tasks additively and preserves log lin
 		expect(await db.$queryRaw`SELECT * FROM "AssignedTask"`).toEqual(
 			beforeTask.map((task) => ({ ...task, archivedAt: null })),
 		);
-		expect(await db.assignedTask.findUniqueOrThrow({ where: { id: "task" } })).toMatchObject({
+		expect(
+			await db.assignedTask.findUniqueOrThrow({
+				where: { id: "task" },
+				select: { archivedAt: true, assignedToId: true },
+			}),
+		).toMatchObject({
 			archivedAt: null,
 			assignedToId: "creator",
 		});

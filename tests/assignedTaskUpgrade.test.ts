@@ -47,19 +47,7 @@ test("nullable-assignee migration preserves seeded tasks, log links, indexes and
 			["recurring", true],
 			["one-off", false],
 		] as const) {
-			await source.assignedTask.create({
-				data: {
-					id,
-					householdId: "home",
-					presetId: "preset",
-					assignedToId: "assignee",
-					assignedById: "creator",
-					cadenceTarget: 1,
-					cadenceIntervalMinutes: 1440,
-					isRecurring,
-				},
-				select: { id: true },
-			});
+			await source.$executeRaw`INSERT INTO "AssignedTask" ("id", "householdId", "presetId", "assignedToId", "assignedById", "cadenceTarget", "cadenceIntervalMinutes", "isRecurring") VALUES (${id}, 'home', 'preset', 'assignee', 'creator', 1, 1440, ${isRecurring})`;
 			await source.pointLog.create({
 				data: {
 					householdId: "home",
@@ -72,7 +60,7 @@ test("nullable-assignee migration preserves seeded tasks, log links, indexes and
 				},
 			});
 		}
-		const tasks = await source.assignedTask.findMany({ orderBy: { id: "asc" }, omit: { archivedAt: true } });
+		const tasks = await source.$queryRaw<Array<Record<string, unknown>>>`SELECT * FROM "AssignedTask" ORDER BY "id"`;
 		const logs = await source.pointLog.findMany({ orderBy: { id: "asc" } });
 		const linkedCount = await source.pointLog.count({ where: { assignedTaskId: { not: null } } });
 		const indexes = await taskIndexes(source);
@@ -81,7 +69,7 @@ test("nullable-assignee migration preserves seeded tasks, log links, indexes and
 		cpSync(join(directory, "seed.db"), join(directory, "copy.db"));
 		cpSync(join("prisma/migrations", migration), join(oldMigrations, migration), { recursive: true });
 		deploy(copyUrl);
-		expect(await upgraded.assignedTask.findMany({ orderBy: { id: "asc" }, omit: { archivedAt: true } })).toEqual(tasks);
+		expect(await upgraded.$queryRaw`SELECT * FROM "AssignedTask" ORDER BY "id"`).toEqual(tasks);
 		expect(await upgraded.pointLog.findMany({ orderBy: { id: "asc" } })).toEqual(logs);
 		expect(await upgraded.pointLog.count({ where: { assignedTaskId: { not: null } } })).toBe(linkedCount);
 		expect(await taskIndexes(upgraded)).toEqual(indexes);

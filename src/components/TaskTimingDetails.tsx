@@ -1,0 +1,301 @@
+"use client";
+
+import type { inferRouterOutputs } from "@trpc/server";
+import { CalendarClockIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { type FormEvent, useId, useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/Popover";
+import { useRelativeWhen } from "@/hooks/useRelativeWhen";
+import { formatCadenceInterval } from "@/lib/assignedTasksCadence";
+import type { DateFormat, TimeFormat } from "@/lib/formatDate";
+import { useTranslation } from "@/lib/i18nClient";
+import { TASK_SCHEDULE_INTERVALS, type TaskTimingInput } from "@/lib/taskTiming";
+import { trpc } from "@/lib/trpc/react";
+import type { AppRouter } from "@/server/routers/_app";
+
+type RouterOutputs = inferRouterOutputs<AppRouter>;
+
+type Details = RouterOutputs["assignedTasks"]["timingDetails"];
+type Preview = RouterOutputs["assignedTasks"]["previewTiming"];
+type Timing = NonNullable<Details["following"]>;
+type Formats = { dateFormat: DateFormat; timeFormat: TimeFormat };
+type Props = Formats & { householdId: string; id: string; label: string };
+
+const emptyTiming = { show: null, at: null, by: null, expires: null } satisfies TaskTimingInput;
+
+const TimingPreview = ({
+	timing,
+	label,
+	timeZone,
+	dateFormat,
+	timeFormat,
+}: Formats & { timing: Timing; label: string; timeZone: string }) => {
+	const { t } = useTranslation();
+	const when = useRelativeWhen({ timeZone, dateFormat, timeFormat });
+	return (
+		<div className="space-y-0.5 rounded-md bg-muted p-2 text-sm">
+			<p className="font-medium">{label}</p>
+			<p>{timing.availableAt ? t("Shows {{when}}", { when: when(timing.availableAt) }) : t("Shows immediately")}</p>
+			{timing.intendedAt ? <p>{t("Planned {{when}}", { when: when(timing.intendedAt) })}</p> : null}
+			{timing.dueAt ? <p>{t("Due {{when}}", { when: when(timing.dueAt) })}</p> : null}
+			{timing.expiresAt ? <p>{t("Closes {{when}}", { when: when(timing.expiresAt) })}</p> : null}
+		</div>
+	);
+};
+
+const TimingForm = ({
+	details,
+	scope,
+	onSaved,
+	householdId,
+	id,
+	dateFormat,
+	timeFormat,
+}: Props & { details: Details; scope: "occurrence" | "series"; onSaved: () => void }) => {
+	const { t } = useTranslation();
+	const fieldId = useId();
+	const [preview, setPreview] = useState<Preview | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	const [previewing, setPreviewing] = useState(false);
+	const [confirmSkip, setConfirmSkip] = useState(false);
+	const utils = trpc.useUtils();
+	const series = scope === "series";
+	const occurrence = details.occurrence;
+	const initial = series ? (details.series ?? occurrence) : occurrence;
+	const zone = initial?.timeZone ?? details.timeZone;
+	const when = useRelativeWhen({ timeZone: zone, dateFormat, timeFormat });
+	const taskId = !series && occurrence ? occurrence.id : id;
+	const failed = (error: { message: string }) => setError(error.message);
+	const save = trpc.assignedTasks.saveTiming.useMutation({ onSuccess: onSaved, onError: failed });
+	const skip = trpc.assignedTasks.skipOccurrence.useMutation({ onSuccess: onSaved, onError: failed });
+	const canEdit = series || occurrence?.canEdit;
+	const pending = previewing || save.isPending || skip.isPending;
+	const local = initial?.local ?? emptyTiming;
+	const previewTiming = preview?.timing ?? initial?.timing;
+	const following = series ? preview?.following : details.following;
+
+	const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		if (pending || !canEdit) return;
+		const form = new FormData(event.currentTarget);
+		const field = (name: keyof TaskTimingInput) => String(form.get(name) ?? "") || null;
+		const interval = TASK_SCHEDULE_INTERVALS.find((value) => value === Number(form.get("interval")));
+		const input = {
+			householdId,
+			id: taskId,
+			scope,
+			timing: { show: field("show"), at: field("at"), by: field("by"), expires: field("expires") },
+			interval,
+			position: series ? details.series?.position : undefined,
+		};
+		setError(null);
+		const submitter = (event.nativeEvent as SubmitEvent).submitter;
+		if (submitter?.getAttribute("value") !== "preview") {
+			save.mutate(input);
+			return;
+		}
+		setPreviewing(true);
+		try {
+			setPreview(await utils.assignedTasks.previewTiming.fetch(input));
+		} catch (error) {
+			setError(error instanceof Error ? error.message : t("Please try again."));
+		} finally {
+			setPreviewing(false);
+		}
+	};
+
+	return (
+		<form className="space-y-3" onSubmit={handleSubmit} onChange={() => setPreview(null)}>
+			<p className="text-sm text-muted-foreground">{t("All times in {{zone}}", { zone })}</p>
+			{series && details.isScheduled ? (
+				<p className="text-sm text-muted-foreground">
+					{t("Series changes start with the next occurrence. Moves and skips are kept.")}
+				</p>
+			) : null}
+			{series && details.cadenceEndsAt ? (
+				<p className="text-sm text-muted-foreground">
+					{t("The current target counts until the next cycle begins {{when}}.", { when: when(details.cadenceEndsAt) })}
+				</p>
+			) : null}
+			<fieldset className="grid gap-2" disabled={pending || !canEdit}>
+				{series ? (
+					<label className="grid gap-1 text-sm">
+						{t("Repeats")}
+						<select
+							name="interval"
+							className="h-9 rounded-md border border-input bg-background px-2"
+							defaultValue={details.series?.interval ?? details.cadenceIntervalMinutes}
+						>
+							{TASK_SCHEDULE_INTERVALS.map((interval) => (
+								<option value={interval} key={interval}>
+									{formatCadenceInterval(interval, t)}
+								</option>
+							))}
+						</select>
+					</label>
+				) : null}
+				<label htmlFor={`${fieldId}-at`} className="grid gap-1 text-sm">
+					{t("At")}
+					<Input id={`${fieldId}-at`} name="at" type="datetime-local" defaultValue={local.at ?? ""} />
+				</label>
+				<label htmlFor={`${fieldId}-by`} className="grid gap-1 text-sm">
+					{t("By")}
+					<Input id={`${fieldId}-by`} name="by" type="datetime-local" defaultValue={local.by ?? ""} />
+				</label>
+				<label htmlFor={`${fieldId}-show`} className="grid gap-1 text-sm">
+					{t("Show on To do")}
+					<Input id={`${fieldId}-show`} name="show" type="datetime-local" defaultValue={local.show ?? ""} />
+				</label>
+				<label htmlFor={`${fieldId}-expires`} className="grid gap-1 text-sm">
+					{t("Expires at (optional)")}
+					<Input id={`${fieldId}-expires`} name="expires" type="datetime-local" defaultValue={local.expires ?? ""} />
+				</label>
+			</fieldset>
+			<div aria-live="polite" className="space-y-2">
+				{previewTiming && Object.values(previewTiming).some(Boolean) ? (
+					<TimingPreview
+						{...{ dateFormat, timeFormat, timeZone: zone }}
+						timing={previewTiming}
+						label={series ? t("Next occurrence") : t("Task timing")}
+					/>
+				) : null}
+				{following ? (
+					<TimingPreview
+						{...{ dateFormat, timeFormat, timeZone: zone }}
+						timing={following}
+						label={series ? t("Following occurrence") : t("Next occurrence")}
+					/>
+				) : null}
+				{error ? (
+					<p className="text-sm text-destructive" role="alert">
+						{error}
+					</p>
+				) : null}
+			</div>
+			{canEdit ? (
+				<div className="flex flex-wrap gap-2">
+					<Button type="submit" value="save" size="sm" disabled={pending}>
+						{t("Save timing")}
+					</Button>
+					<Button type="submit" value="preview" size="sm" variant="outline" disabled={pending}>
+						{t("Preview timing")}
+					</Button>
+					{details.isScheduled && !series && !confirmSkip ? (
+						<Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setConfirmSkip(true)}>
+							{t("Skip occurrence")}
+						</Button>
+					) : null}
+				</div>
+			) : (
+				<p className="text-sm text-muted-foreground">{t("Timing is locked after a completion is recorded.")}</p>
+			)}
+			{confirmSkip ? (
+				<div className="space-y-2 rounded-md border p-2">
+					<p className="text-sm">{t("Skip this occurrence?")}</p>
+					<div className="flex gap-2">
+						<Button
+							type="button"
+							size="sm"
+							variant="destructive"
+							disabled={pending}
+							onClick={() => skip.mutate({ householdId, id: taskId })}
+						>
+							{t("Skip")}
+						</Button>
+						<Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => setConfirmSkip(false)}>
+							{t("Cancel")}
+						</Button>
+					</div>
+				</div>
+			) : null}
+		</form>
+	);
+};
+
+const TimingEditor = (props: Props & { details: Details; onSaved: () => void }) => {
+	const { details } = props;
+	const { t } = useTranslation();
+	const canSwitch =
+		Boolean(details.occurrence) && !details.cadenceEndsAt && (details.canCreateSeries || details.isScheduled);
+	const [scope, setScope] = useState<"occurrence" | "series">(
+		details.cadenceEndsAt || !details.occurrence ? "series" : "occurrence",
+	);
+	return (
+		<>
+			{canSwitch ? (
+				<fieldset className="flex flex-wrap gap-2">
+					<legend className="sr-only">{t("Timing edit scope")}</legend>
+					<Button
+						type="button"
+						variant={scope === "occurrence" ? "secondary" : "ghost"}
+						size="sm"
+						aria-pressed={scope === "occurrence"}
+						onClick={() => setScope("occurrence")}
+					>
+						{details.isScheduled ? t("This occurrence") : t("This task")}
+					</Button>
+					<Button
+						type="button"
+						variant={scope === "series" ? "secondary" : "ghost"}
+						size="sm"
+						aria-pressed={scope === "series"}
+						onClick={() => setScope("series")}
+					>
+						{details.isScheduled ? t("Entire series") : t("Repeat on a calendar")}
+					</Button>
+				</fieldset>
+			) : null}
+			<TimingForm key={scope} {...props} scope={scope} />
+		</>
+	);
+};
+
+export const TaskTimingDetails = (props: Props) => {
+	const { householdId, id, label } = props;
+	const { t } = useTranslation();
+	const router = useRouter();
+	const utils = trpc.useUtils();
+	const [open, setOpen] = useState(false);
+	const details = trpc.assignedTasks.timingDetails.useQuery({ householdId, id }, { enabled: open });
+	const handleSaved = () => {
+		setOpen(false);
+		void utils.assignedTasks.timingDetails.invalidate();
+		router.refresh();
+	};
+	return (
+		<Popover open={open} onOpenChange={setOpen}>
+			<PopoverTrigger asChild>
+				<Button
+					type="button"
+					variant="ghost"
+					size="sm"
+					aria-label={t("Task details for {{task}}", { task: label })}
+					className="w-fit text-muted-foreground"
+				>
+					<CalendarClockIcon aria-hidden="true" className="size-4" />
+					{t("Details")}
+				</Button>
+			</PopoverTrigger>
+			<PopoverContent
+				align="start"
+				aria-label={t("Task details for {{task}}", { task: label })}
+				className="max-h-[var(--radix-popover-content-available-height)] w-[min(23rem,90vw)] space-y-3 overflow-y-auto"
+			>
+				<h3 className="font-semibold">{label}</h3>
+				{details.isError ? (
+					<p className="text-sm text-destructive" role="alert">
+						{details.error.message}
+					</p>
+				) : details.data && !details.isFetching ? (
+					<TimingEditor {...props} details={details.data} onSaved={handleSaved} />
+				) : (
+					<p role="status" className="text-sm text-muted-foreground">
+						{t("Loading…")}
+					</p>
+				)}
+			</PopoverContent>
+		</Popover>
+	);
+};

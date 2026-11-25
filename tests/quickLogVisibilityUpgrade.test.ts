@@ -48,22 +48,15 @@ test("Quick log visibility upgrades existing items without changing order rows o
 			await db.$executeRaw`INSERT INTO "PresetTask" ("id", "householdId", "createdById", "label", "bucket", "isShared", "archivedAt", "updatedAt")
 				VALUES (${id}, 'home', 'creator', ${id}, 'QUICK', ${isShared}, ${archiveDate}, CURRENT_TIMESTAMP)`;
 		}
-		const task = await db.assignedTask.create({
-			data: {
-				householdId: "home",
-				presetId: "archived",
-				archivedAt,
-				cadenceTarget: 1,
-				cadenceIntervalMinutes: 1440,
-				status: "COMPLETED",
-			},
-		});
+		await db.$executeRaw`INSERT INTO "AssignedTask" ("id", "householdId", "presetId", "archivedAt", "cadenceTarget", "cadenceIntervalMinutes", "status")
+			VALUES ('task', 'home', 'archived', ${archivedAt.toISOString()}, 1, 1440, 'COMPLETED')`;
+		const tasks = await db.$queryRaw`SELECT * FROM "AssignedTask"`;
 		const log = await db.pointLog.create({
 			data: {
 				householdId: "home",
 				userId: "creator",
 				presetId: "archived",
-				assignedTaskId: task.id,
+				assignedTaskId: "task",
 				description: "Archived",
 				points: 3,
 			},
@@ -86,7 +79,7 @@ test("Quick log visibility upgrades existing items without changing order rows o
 			);
 		expect(await visible("creator")).toEqual(["personal", "shared"]);
 		expect(await visible("viewer")).toEqual(["shared"]);
-		expect(await db.assignedTask.findMany()).toEqual([task]);
+		expect(await db.$queryRaw`SELECT * FROM "AssignedTask"`).toEqual(tasks);
 		expect(await db.pointLog.findMany()).toEqual([log]);
 		expect(await db.presetTaskOrder.findMany()).toEqual([order]);
 		expect(await schemaOutsidePresetTable()).toEqual(beforeSchema);

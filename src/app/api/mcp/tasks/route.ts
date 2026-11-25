@@ -9,6 +9,7 @@ import { DEFAULT_TIME_ZONE } from "@/lib/timeZones";
 import { createOneOffFromSharedPreset, createPersonalOneOff } from "@/server/assignedTaskCreation";
 import { lockAssignedTask } from "@/server/assignedTaskState";
 import { canAssignWithMcpCredential, getMcpTaskCredential, readMcpTaskToken } from "@/server/mcpTaskCredentials";
+import { refreshHouseholdTaskOccurrences } from "@/server/taskSchedules";
 import { config } from "@/server-config";
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
@@ -17,8 +18,11 @@ const MAX_TASK_BODY_BYTES = 4_096;
 
 type AddTaskInput = z.infer<typeof mcpAddTaskInput>;
 
-const listTasks = (token: string) =>
-	prisma.$transaction(async (tx) => {
+const listTasks = async (token: string) => {
+	const { membership: verifiedMember } = await getMcpTaskCredential(prisma, token);
+	const now = new Date();
+	await refreshHouseholdTaskOccurrences(verifiedMember.householdId, now);
+	return prisma.$transaction(async (tx) => {
 		const { scope, membership } = await getMcpTaskCredential(tx, token);
 		const { userId, householdId, role, household } = membership;
 		const [entries, sharedTasks, assignees] = await Promise.all([
@@ -26,6 +30,7 @@ const listTasks = (token: string) =>
 				householdId,
 				actingUserId: userId,
 				userId: "all",
+				now,
 				timeZone: household.timeZone ?? DEFAULT_TIME_ZONE,
 				db: tx,
 			}),
@@ -56,6 +61,7 @@ const listTasks = (token: string) =>
 			assignees: assignees.map(({ user }) => ({ id: user.id, name: user.name ?? user.email ?? "Unknown" })),
 		};
 	});
+};
 
 const authorizeAssignee = (
 	{ scope, membership }: Awaited<ReturnType<typeof getMcpTaskCredential>>,

@@ -43,6 +43,7 @@ export default async function DashboardPage({ params }: Props) {
 		hasMoreApprovals,
 		presets,
 		assignedTasks,
+		taskTimingRefreshAt,
 		hasActiveAssignedTasks,
 		householdDoneThisWeek,
 		weeklyTaskCount,
@@ -152,7 +153,7 @@ export default async function DashboardPage({ params }: Props) {
 				timeFormat={timeFormat}
 			/>
 
-			<LiveRefresh householdId={householdId} />
+			<LiveRefresh householdId={householdId} taskTimingRefreshAt={taskTimingRefreshAt} />
 		</PageShell>
 	);
 }

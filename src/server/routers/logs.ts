@@ -11,6 +11,7 @@ import { getVisiblePresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
 import { broadcastPush, isPushConfigured } from "@/lib/push";
 import { releaseRewardAllocations } from "@/lib/rewardMonthlyAllowances";
+import { getTaskUrgency } from "@/lib/taskTiming";
 import { DEFAULT_TIME_ZONE } from "@/lib/timeZones";
 import {
 	ensureAssignedTaskCapacity,
@@ -19,6 +20,7 @@ import {
 	lockAssignedTask,
 } from "@/server/assignedTaskState";
 import { notifyTaskCompleted, writePresetCompletion } from "@/server/presetCompletion";
+import { materializeHouseholdTaskOccurrences } from "@/server/taskSchedules";
 import { householdProcedure, protectedProcedure, router } from "@/server/trpc";
 
 const presetSchema = z
@@ -156,6 +158,9 @@ export const logsRouter = router({
 							throw new TRPCError({ code: "BAD_REQUEST", message: "Unknown quick log task" });
 						}
 						const at = new Date();
+						if (preset.isShared) {
+							await materializeHouseholdTaskOccurrences(tx, { householdId, presetId: preset.id, at });
+						}
 						const candidates = preset.isShared
 							? await tx.assignedTask.findMany({
 									where: {
@@ -163,7 +168,9 @@ export const logsRouter = router({
 										presetId: preset.id,
 										status: "ACTIVE",
 										archivedAt: null,
+										skippedAt: null,
 										assignedAt: { lte: at },
+										OR: [{ expiresAt: null }, { expiresAt: { gt: at } }],
 									},
 									include: {
 										assignedTo: { select: { name: true, email: true } },
@@ -179,6 +186,7 @@ export const logsRouter = router({
 							assigneeName:
 								task.assignedToId !== userId ? (task.assignedTo?.name ?? task.assignedTo?.email ?? null) : null,
 						});
+						candidates.sort((a, b) => getTaskUrgency(a) - getTaskUrgency(b));
 						const own = candidates.filter((task) => task.assignedToId === userId);
 						const open = candidates.filter((task) => task.assignedToId === null);
 						const others = candidates.filter((task) => task.assignedToId !== null && task.assignedToId !== userId);
@@ -366,6 +374,7 @@ export const logsRouter = router({
 						householdId: log.householdId,
 						// Resubmitting preserves the original completion's cadence window.
 						at: log.createdAt,
+						resubmitting: true,
 						timeZone: task.household.timeZone ?? DEFAULT_TIME_ZONE,
 					});
 				}

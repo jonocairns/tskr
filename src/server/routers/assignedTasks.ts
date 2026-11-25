@@ -11,6 +11,7 @@ import {
 } from "@/lib/presetInput";
 import { createPresetWithOrdering } from "@/lib/presetTaskOrderManagement";
 import { prisma } from "@/lib/prisma";
+import { taskScheduleIntervalSchema, taskTimingSchema } from "@/lib/taskTiming";
 import { DEFAULT_TIME_ZONE } from "@/lib/timeZones";
 import {
 	assertHouseholdAssignee,
@@ -21,6 +22,7 @@ import {
 import { ensureAssignedTaskCapacity, getAssignedTaskStatus, lockAssignedTask } from "@/server/assignedTaskState";
 import { mcpTaskCredentialsRouter } from "@/server/mcpTaskCredentials";
 import { notifyTaskCompleted, writePresetCompletion } from "@/server/presetCompletion";
+import { previewTaskTiming, readTaskTimingDetails, saveTaskTiming, skipTaskOccurrence } from "@/server/taskSchedules";
 import { approverProcedure, householdProcedure, router } from "@/server/trpc";
 
 const assignmentFieldsSchema = z.object({
@@ -77,6 +79,18 @@ const deleteAssignedTaskSchema = z.object({
 	id: z.string(),
 });
 
+const taskTimingEditSchema = completeAssignedTaskSchema.extend({
+	scope: z.enum(["occurrence", "series"]),
+	timing: taskTimingSchema,
+	interval: taskScheduleIntervalSchema.optional(),
+	position: z.number().int().nonnegative().optional(),
+});
+
+const getTimingActor = (ctx: { session: { user: { id: string } }; household: { membership: { role: string } } }) => ({
+	userId: ctx.session.user.id,
+	canManage: ["APPROVER", "DICTATOR"].includes(ctx.household.membership.role),
+});
+
 type AssignmentFields = z.infer<typeof assignmentFieldsSchema>;
 
 const buildAssignedTaskData = (
@@ -97,6 +111,19 @@ const buildAssignedTaskData = (
 
 export const assignedTasksRouter = router({
 	mcpCredentials: mcpTaskCredentialsRouter,
+
+	timingDetails: householdProcedure(completeAssignedTaskSchema).query(({ ctx, input }) =>
+		readTaskTimingDetails({ ...input, actor: getTimingActor(ctx) }),
+	),
+	previewTiming: householdProcedure(taskTimingEditSchema).query(({ ctx, input }) =>
+		previewTaskTiming({ ...input, actor: getTimingActor(ctx), edit: input }),
+	),
+	saveTiming: householdProcedure(taskTimingEditSchema).mutation(({ ctx, input }) =>
+		saveTaskTiming({ ...input, actor: getTimingActor(ctx), edit: input }),
+	),
+	skipOccurrence: approverProcedure(completeAssignedTaskSchema).mutation(({ ctx, input }) =>
+		skipTaskOccurrence({ ...input, actor: getTimingActor(ctx) }),
+	),
 
 	createPersonal: householdProcedure(createPersonalTaskSchema).mutation(async ({ ctx, input }) => {
 		const householdId = ctx.household.id;
@@ -175,11 +202,41 @@ export const assignedTasksRouter = router({
 
 		return prisma.$transaction(async (tx) => {
 			await lockAssignedTask(tx, id, householdId);
-			const task = await tx.assignedTask.findFirst({ where: { id, householdId, archivedAt: null } });
+			const task = await tx.assignedTask.findFirst({
+				where: { id, householdId, archivedAt: null },
+				include: { schedule: { select: { id: true } } },
+			});
 			if (!task) {
 				throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
 			}
 			await assertHouseholdAssignee(tx, householdId, input.assigneeId);
+			if (task.occurrenceScheduleId) {
+				throw new TRPCError({ code: "BAD_REQUEST", message: "Use task details to edit this occurrence" });
+			}
+			if (task.schedule) {
+				if (
+					input.isRecurring !== undefined ||
+					input.cadenceTarget !== undefined ||
+					input.cadenceIntervalMinutes !== undefined
+				) {
+					throw new TRPCError({ code: "BAD_REQUEST", message: "Use task details to change the calendar schedule" });
+				}
+				const assignedTask = await tx.assignedTask.update({
+					where: { id },
+					data: { assignedToId: input.assigneeId },
+				});
+				await tx.assignedTask.updateMany({
+					where: {
+						occurrenceScheduleId: task.schedule.id,
+						availableAt: { gt: new Date() },
+						archivedAt: null,
+						skippedAt: null,
+						logs: { none: {} },
+					},
+					data: { assignedToId: input.assigneeId },
+				});
+				return { assignedTask };
+			}
 
 			const isRecurring = input.isRecurring ?? task.isRecurring;
 			const cadenceTarget = isRecurring ? (input.cadenceTarget ?? task.cadenceTarget) : 1;
@@ -206,12 +263,22 @@ export const assignedTasksRouter = router({
 			await lockAssignedTask(tx, id, householdId);
 			const task = await tx.assignedTask.findFirst({
 				where: { id, householdId, archivedAt: null },
-				select: { id: true },
+				select: { id: true, occurrenceScheduleId: true, schedule: { select: { id: true } } },
 			});
 			if (!task) {
 				throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
 			}
-			await tx.assignedTask.update({ where: { id }, data: { archivedAt: new Date() } });
+			if (task.occurrenceScheduleId) {
+				throw new TRPCError({ code: "BAD_REQUEST", message: "Use task details to skip this occurrence" });
+			}
+			const archivedAt = new Date();
+			await tx.assignedTask.update({ where: { id }, data: { archivedAt } });
+			if (task.schedule) {
+				await tx.assignedTask.updateMany({
+					where: { occurrenceScheduleId: task.schedule.id, archivedAt: null },
+					data: { archivedAt },
+				});
+			}
 			return { ok: true };
 		});
 	}),

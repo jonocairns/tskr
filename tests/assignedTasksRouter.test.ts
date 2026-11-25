@@ -11,6 +11,7 @@ import { getWeekViewData } from "@/lib/week-view/queries";
 import { assignedTasksRouter } from "@/server/routers/assignedTasks";
 import { logsRouter } from "@/server/routers/logs";
 import { presetsRouter } from "@/server/routers/presets";
+import { refreshHouseholdTaskOccurrences } from "@/server/taskSchedules";
 
 // Exercise the production handlers and Prisma queries, substituting only auth,
 // translations, push delivery, and an isolated database for this suite.
@@ -54,7 +55,10 @@ const context = (userId: string, activeHouseholdId = householdId) => ({
 	req: undefined,
 	session: { user: { id: userId, name: userId === "doer" ? "Sam" : "Alex" }, expires: "2099-01-01T00:00:00.000Z" },
 	sessionTimestamps: { iat: undefined, lastActivity: undefined },
-	household: { id: activeHouseholdId, membership: { requiresApprovalDefault: false } },
+	household: {
+		id: activeHouseholdId,
+		membership: { requiresApprovalDefault: false, role: userId === "approver" ? "APPROVER" : "DOER" },
+	},
 });
 const manage = assignedTasksRouter.createCaller(context("approver"));
 const complete = assignedTasksRouter.createCaller(context("doer"));
@@ -1019,4 +1023,185 @@ test("tap Undo frees pending capacity and remains allowed after approval, but ex
 	).rejects.toMatchObject({ code: "FORBIDDEN" });
 	await ownLogs.updateStatus({ id: second.entry.id, action: "revert" });
 	expect(await qualifyingCount(task.id)).toBe(0);
+});
+
+const emptyTiming = { at: null, by: null, show: null, expires: null };
+
+const withTaskClock = async (date: string, run: () => Promise<void>) => {
+	jest.useFakeTimers({
+		doNotFake: [
+			"nextTick",
+			"queueMicrotask",
+			"setImmediate",
+			"clearImmediate",
+			"setTimeout",
+			"clearTimeout",
+			"setInterval",
+			"clearInterval",
+			"hrtime",
+			"performance",
+		],
+	});
+	jest.setSystemTime(new Date(date));
+	try {
+		await run();
+	} finally {
+		jest.useRealTimers();
+	}
+};
+
+test("one-off timing is private to its owner or an approver and only an explicit cutoff ends availability", async () => {
+	await withTaskClock("2026-11-24T05:00:00Z", async () => {
+		const { assignedTask: task } = await complete.createPersonal({ householdId, presetId: "preset" });
+		const change = { householdId, id: task.id, scope: "occurrence" as const };
+		await expect(
+			complete.saveTiming({
+				...change,
+				timing: { ...emptyTiming, show: "2026-11-24T18:30", by: "2026-11-24T19:00" },
+			}),
+		).resolves.toMatchObject({ timing: { dueAt: new Date("2026-11-24T06:00:00Z") } });
+		const other = await makeTask({ isRecurring: false, assignedToId: null });
+		await expect(complete.saveTiming({ ...change, id: other.id, timing: emptyTiming })).rejects.toMatchObject({
+			code: "FORBIDDEN",
+		});
+		await expect(
+			complete.saveTiming({
+				...change,
+				scope: "series",
+				interval: 10080,
+				timing: { ...emptyTiming, show: "2026-11-24T18:30" },
+			}),
+		).rejects.toMatchObject({ code: "FORBIDDEN" });
+		await expect(complete.complete(change)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(await quickLog()).toMatchObject({ entry: { assignedTaskId: other.id } });
+
+		jest.setSystemTime(new Date("2026-11-24T06:01:00Z"));
+		expect((await getDashboardData("doer", householdId)).assignedTasks.map(({ id }) => id)).toContain(task.id);
+		expect(await complete.complete(change)).toMatchObject({ entry: { assignedTaskId: task.id } });
+
+		const expiring = await makeTask({ isRecurring: false, assignedToId: null });
+		await manage.saveTiming({
+			...change,
+			id: expiring.id,
+			timing: { ...emptyTiming, by: "2026-11-24T19:00", expires: "2026-11-24T19:00" },
+		});
+		await expect(complete.complete({ householdId, id: expiring.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(await quickLog()).toMatchObject({ entry: { assignedTaskId: null } });
+	});
+});
+
+test("calendar tasks respect household boundaries, preserve moved and skipped rows, and share Quick log capacity", async () => {
+	await withTaskClock("2026-11-23T21:00:00Z", async () => {
+		const source = await makeTask({ isRecurring: false, assignedToId: null });
+		const timing = { ...emptyTiming, show: "2026-11-24T18:00", by: "2026-11-25T07:00" };
+		const edit = { householdId, id: source.id, scope: "series" as const, interval: 10080 as const, timing };
+		await manage.saveTiming(edit);
+		const schedule = await prisma.taskSchedule.findUniqueOrThrow({ where: { sourceId: source.id } });
+		const occurrences = () =>
+			prisma.assignedTask.findMany({
+				where: { occurrenceScheduleId: schedule.id },
+				orderBy: { schedulePosition: "asc" },
+			});
+		const [first, following] = await occurrences();
+		expect(first).toMatchObject({
+			schedulePosition: 0,
+			assignedToId: null,
+			availableAt: new Date("2026-11-24T05:00Z"),
+			dueAt: new Date("2026-11-24T18:00Z"),
+		});
+		expect(following.dueAt).toEqual(new Date("2026-12-01T18:00Z"));
+		await expect(complete.complete({ householdId, id: first.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(await quickLog()).toMatchObject({ entry: { assignedTaskId: null } });
+
+		jest.setSystemTime(new Date("2026-11-24T05:00:00Z"));
+		expect((await getDashboardData("doer", householdId)).assignedTasks).toMatchObject([
+			{ id: first.id, group: "open" },
+		]);
+		expect(
+			await getTasksTodoData({ householdId, userId: "doer", actingUserId: "doer", timeZone: "Pacific/Auckland" }),
+		).toMatchObject([{ id: first.id }]);
+		await manage.saveTiming({
+			householdId,
+			id: first.id,
+			scope: "occurrence",
+			timing: { ...emptyTiming, show: "2026-11-25T18:00", by: "2026-11-26T07:00", expires: "2026-11-26T08:00" },
+		});
+		expect((await occurrences()).slice(0, 2)).toMatchObject([
+			{ id: first.id, schedulePosition: 0, dueAt: new Date("2026-11-25T18:00:00Z"), occurrenceOverridden: true },
+			{ id: following.id, dueAt: following.dueAt },
+		]);
+		jest.setSystemTime(new Date("2026-11-25T17:01:00Z"));
+		expect(await quickLog()).toMatchObject({ entry: { status: "PENDING", assignedTaskId: first.id } });
+		await expect(complete.complete({ householdId, id: first.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		jest.setSystemTime(new Date("2026-11-25T19:00:00Z"));
+		expect(await quickLog()).toMatchObject({ entry: { assignedTaskId: null } });
+
+		const details = await manage.timingDetails({ householdId, id: source.id });
+		expect(details.series?.position).toBe(1);
+		await manage.skipOccurrence({ householdId, id: following.id });
+		await manage.saveTiming({
+			...edit,
+			position: details.series?.position,
+			timing: { ...emptyTiming, show: "2026-12-01T19:00", by: "2026-12-02T08:00" },
+		});
+		jest.setSystemTime(new Date("2026-12-01T07:00:00Z"));
+		await Promise.all([
+			refreshHouseholdTaskOccurrences(householdId, new Date()),
+			refreshHouseholdTaskOccurrences(householdId, new Date()),
+		]);
+		expect(await quickLog()).toMatchObject({ entry: { assignedTaskId: null } });
+		const saved = await occurrences();
+		expect(saved.filter((row) => row.schedulePosition === 2)).toMatchObject([
+			{ dueAt: new Date("2026-12-08T19:00:00Z") },
+		]);
+		expect(saved.find((row) => row.id === following.id)?.skippedAt).toEqual(new Date("2026-11-25T19:00:00Z"));
+	});
+});
+
+test("a flexible repeat finishes its current household cycle before activating its calendar schedule", async () => {
+	await withTaskClock("2026-11-29T10:30:00Z", async () => {
+		const task = await makeTask({ cadenceIntervalMinutes: 10080, cadenceTarget: 2 });
+		await makeLog(task, { createdAt: new Date("2026-11-23T05:00:00Z") });
+		const edit = {
+			householdId,
+			id: task.id,
+			scope: "series" as const,
+			interval: 10080 as const,
+			timing: { ...emptyTiming, show: "2026-11-24T18:00", by: "2026-11-25T07:00" },
+		};
+		expect(await manage.previewTiming(edit)).toMatchObject({
+			timing: { availableAt: new Date("2026-12-01T05:00:00Z") },
+		});
+		await manage.saveTiming(edit);
+		const getTodo = () =>
+			getTasksTodoData({ householdId, userId: "doer", actingUserId: "doer", timeZone: "Pacific/Auckland" });
+		expect(await getTodo()).toMatchObject([{ id: task.id, progress: 1 }]);
+		jest.setSystemTime(new Date("2026-11-29T11:00:00Z")); // Monday midnight in Auckland.
+		expect(await getTodo()).toEqual([]);
+		await expect(complete.complete({ householdId, id: task.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	});
+});
+
+test("two callers encountering an unmaterialized position create one row per key", async () => {
+	await withTaskClock("2026-11-23T21:00:00Z", async () => {
+		const source = await makeTask({ isRecurring: false });
+		await manage.saveTiming({
+			householdId,
+			id: source.id,
+			scope: "series",
+			interval: 10080,
+			timing: { ...emptyTiming, show: "2026-11-24T18:00" },
+		});
+		const schedule = await prisma.taskSchedule.findUniqueOrThrow({ where: { sourceId: source.id } });
+		const later = new Date("2026-12-22T06:00:00Z");
+		await Promise.all([
+			refreshHouseholdTaskOccurrences(householdId, later),
+			refreshHouseholdTaskOccurrences(householdId, later),
+		]);
+		expect(
+			await prisma.assignedTask.findMany({
+				where: { occurrenceScheduleId: schedule.id, schedulePosition: 4 },
+			}),
+		).toMatchObject([{ availableAt: new Date("2026-12-22T05:00:00Z") }]);
+	});
 });

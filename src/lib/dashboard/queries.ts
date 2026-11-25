@@ -1,28 +1,44 @@
 import type { Prisma } from "@prisma/client";
 import { LogStatus } from "@prisma/client";
 
-import { buildAssignedTaskEntries } from "@/lib/dashboard/assigned";
+import { buildAssignedTaskEntries, getTaskTimingRefreshAt } from "@/lib/dashboard/assigned";
 import { DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT } from "@/lib/formatDate";
 import { applyUserPresetOrdering } from "@/lib/presetTaskOrdering";
 import { getVisiblePresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
 import { getRewardClaimAllowance } from "@/lib/rewardClaimLimits";
 import { DEFAULT_TIME_ZONE, getStartOfWeekInTimeZone, getTimeZoneDayNumber } from "@/lib/timeZones";
+import { refreshHouseholdTaskOccurrences } from "@/server/taskSchedules";
 
 const HISTORY_LIMIT = 10;
 const APPROVALS_LIMIT = 10;
 const STREAK_LIMIT_DAYS = 365;
 
 // Full household history is required for cadence eligibility and Manage progress.
-export const getHouseholdAssignedTasks = (householdId: string, db: Pick<typeof prisma, "assignedTask"> = prisma) =>
-	db.assignedTask.findMany({
+export const getHouseholdAssignedTasks = async (
+	householdId: string,
+	{ now = new Date(), manage = false, db }: { now?: Date; manage?: boolean; db?: Pick<typeof prisma, "assignedTask"> } = {},
+) => {
+	// Callers that read through a transaction refresh occurrences before opening their snapshot.
+	if (!db) await refreshHouseholdTaskOccurrences(householdId, now);
+	return (db ?? prisma).assignedTask.findMany({
 		where: {
 			householdId,
-			status: "ACTIVE",
 			archivedAt: null,
+			...(manage
+				? { occurrenceScheduleId: null, OR: [{ status: "ACTIVE" }, { schedule: { isNot: null } }] }
+				: {
+						status: "ACTIVE",
+						skippedAt: null,
+						AND: [
+							{ OR: [{ expiresAt: null }, { expiresAt: { gt: now } }, { occurrenceScheduleId: null }] },
+							{ OR: [{ cadenceEndsAt: null }, { cadenceEndsAt: { gt: now } }] },
+						],
+					}),
 		},
 		include: {
 			assignedTo: { select: { id: true, name: true, email: true } },
+			schedule: { select: { id: true } },
 			preset: { select: { id: true, label: true, bucket: true, showInQuickLog: true, createdById: true } },
 			logs: {
 				where: {
@@ -35,6 +51,7 @@ export const getHouseholdAssignedTasks = (householdId: string, db: Pick<typeof p
 		},
 		orderBy: { assignedAt: "desc" },
 	});
+};
 
 export async function getDashboardData(userId: string, householdId: string) {
 	const now = new Date();
@@ -150,7 +167,7 @@ export async function getDashboardData(userId: string, householdId: string) {
 				sortOrder: true,
 			},
 		}),
-		getHouseholdAssignedTasks(householdId),
+		getHouseholdAssignedTasks(householdId, { now }),
 		prisma.pointLog.count({
 			where: {
 				...approvedWhere,
@@ -250,6 +267,7 @@ export async function getDashboardData(userId: string, householdId: string) {
 		hasMoreApprovals,
 		presets: orderedPresets,
 		hasActiveAssignedTasks: assignedTasks.length > 0,
+		taskTimingRefreshAt: getTaskTimingRefreshAt(assignedTasks, now),
 		householdDoneThisWeek,
 		assignedTasks: buildAssignedTaskEntries({
 			userId,

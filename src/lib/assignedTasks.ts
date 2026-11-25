@@ -24,6 +24,24 @@ export type AssignedTaskConfig = {
 	isRecurring: boolean;
 };
 
+export type TaskEligibilityConfig = AssignedTaskConfig & {
+	status?: string;
+	archivedAt?: Date | null;
+	assignedAt?: Date;
+	availableAt?: Date | null;
+	expiresAt?: Date | null;
+	cadenceEndsAt?: Date | null;
+	skippedAt?: Date | null;
+};
+
+export const isAssignedTaskInWindow = (task: TaskEligibilityConfig, at: Date) =>
+	(!task.assignedAt || task.assignedAt <= at) &&
+	(!task.availableAt || task.availableAt <= at) &&
+	(!task.expiresAt || at < task.expiresAt) &&
+	(!task.cadenceEndsAt || at < task.cadenceEndsAt) &&
+	!task.skippedAt &&
+	!task.archivedAt;
+
 export type AssignedTaskState = {
 	progress: number;
 	isActive: boolean;
@@ -146,4 +164,16 @@ export const computeAssignedTaskState = ({
 	}
 
 	return { progress: periodCount, isActive: true, nextResetAt: periodEnd };
+};
+
+// Logs must be qualifying (non-reverted pending/approved). The caller supplies the performed instant.
+export const getAssignedTaskEligibility = (args: ComputeAssignedTaskStateInput & { task: TaskEligibilityConfig }) => {
+	const now = args.now ?? new Date();
+	const inWindow = isAssignedTaskInWindow(args.task, now);
+	const state = computeAssignedTaskState({ ...args, now });
+	return {
+		...state,
+		inWindow,
+		isActive: state.isActive && inWindow && (!args.task.status || args.task.status === "ACTIVE"),
+	};
 };

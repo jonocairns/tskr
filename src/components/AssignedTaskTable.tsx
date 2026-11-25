@@ -4,6 +4,7 @@ import { CheckIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { SaveToQuickLogButton } from "@/components/SaveToQuickLogButton";
+import { TaskTimingDetails } from "@/components/TaskTimingDetails";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -49,6 +50,10 @@ export type AssignedTaskEntry = {
 	completedLastCycle: boolean;
 	lastCompletedAt: string | null;
 	nextResetAt: string | null;
+	intendedAt?: string | null;
+	dueAt?: string | null;
+	isScheduled?: boolean;
+	canEditOwnTiming?: boolean;
 };
 
 type Props = {
@@ -60,6 +65,7 @@ type Props = {
 	collapseOthers?: boolean;
 	mineLabel?: string;
 	canSaveToQuickLog?: boolean;
+	showTimingDetails?: boolean;
 };
 
 export const AssignedTaskTable = ({
@@ -71,6 +77,7 @@ export const AssignedTaskTable = ({
 	collapseOthers = true,
 	mineLabel,
 	canSaveToQuickLog = false,
+	showTimingDetails = false,
 }: Props) => {
 	const router = useRouter();
 	const { toast } = useToast();
@@ -176,6 +183,24 @@ export const AssignedTaskTable = ({
 											{t("Resets {{when}}", { when: formatWhen(entry.nextResetAt) })}
 										</span>
 									) : null}
+									{entry.intendedAt ? (
+										<span className="text-xs text-muted-foreground">
+											{t("Planned {{when}}", { when: formatWhen(entry.intendedAt) })}
+										</span>
+									) : null}
+									{entry.dueAt ? (
+										<span className="text-xs text-muted-foreground">
+											{t("Due {{when}}", { when: formatWhen(entry.dueAt) })}
+										</span>
+									) : null}
+									{showTimingDetails && (canSaveToQuickLog || entry.canEditOwnTiming) ? (
+										<TaskTimingDetails
+											householdId={householdId}
+											id={entry.id}
+											label={entry.label}
+											{...{ dateFormat, timeFormat }}
+										/>
+									) : null}
 									{canSaveToQuickLog && entry.ownsListOnlyItem ? (
 										<SaveToQuickLogButton householdId={householdId} presetId={entry.presetId} />
 									) : null}
@@ -197,9 +222,13 @@ export const AssignedTaskTable = ({
 							</TableCell>
 							<TableCell className="hidden sm:table-cell">
 								<div className="flex flex-wrap items-center gap-2 text-sm">
-									<Badge variant="secondary">{entry.isRecurring ? t("Recurring") : t("One-off")}</Badge>
+									<Badge variant="secondary">
+										{entry.isScheduled ? t("Calendar schedule") : entry.isRecurring ? t("Recurring") : t("One-off")}
+									</Badge>
 									<span className="text-muted-foreground">
-										{entry.isRecurring ? formatCadenceInterval(entry.cadenceIntervalMinutes, t) : t("None")}
+										{entry.isRecurring || entry.isScheduled
+											? formatCadenceInterval(entry.cadenceIntervalMinutes, t)
+											: t("None")}
 									</span>
 								</div>
 							</TableCell>
