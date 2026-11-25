@@ -15,7 +15,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
 import { PrismaClient } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { getTaskSuggestions, getTasksManageData } from "@/lib/tasks/queries";
+import { createOneOffFromSharedPreset } from "@/server/assignedTaskCreation";
 import { assignedTasksRouter } from "@/server/routers/assignedTasks";
+import { logsRouter } from "@/server/routers/logs";
 import { presetsRouter } from "@/server/routers/presets";
 
 // Runs through the real tRPC middleware so membership and approver checks are exercised.
@@ -58,6 +62,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+	await mockPrisma.pointLog.deleteMany();
 	await mockPrisma.assignedTask.deleteMany();
 	await mockPrisma.presetTaskOrder.deleteMany();
 	await mockPrisma.presetTask.deleteMany();
@@ -181,4 +186,118 @@ test("validates the new preset's label and bucket", async () => {
 		caller.createWithPreset(input({ preset: { label: "Valid", bucket: "ENORMOUS" } })),
 	).rejects.toMatchObject({ code: "BAD_REQUEST" });
 	expect(await mockPrisma.presetTask.count()).toBe(0);
+});
+
+test("self-add applies member defaults and rejects assignment, approval and membership overrides", async () => {
+	const input = { householdId, label: "  Fold towels  " };
+	await mockPrisma.householdMember.update({
+		where: { householdId_userId: { householdId, userId: "doer" } },
+		data: { requiresApprovalDefault: true },
+	});
+	const doer = assignments("doer");
+	for (const extra of [{ assigneeId: "approver" }, { assigneeId: null }, { approvalOverride: "SKIP" }]) {
+		const payload = { ...input, ...extra };
+		await expect(doer.createPersonal(payload)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	}
+	await expect(assignments("outsider").createPersonal(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+	expect(await mockPrisma.presetTask.count()).toBe(0);
+
+	const { assignedTask } = await doer.createPersonal(input);
+	expect(assignedTask).toMatchObject({
+		assignedToId: "doer",
+		assignedById: "doer",
+		cadenceTarget: 1,
+		isRecurring: false,
+	});
+	const presetId = assignedTask.presetId;
+	expect(await mockPrisma.presetTask.findUniqueOrThrow({ where: { id: presetId } })).toMatchObject({
+		label: "Fold towels",
+		bucket: "QUICK",
+		isShared: false,
+		showInQuickLog: false,
+		approvalOverride: null,
+	});
+	const presets = presetsRouter.createCaller(callerContext("doer"));
+	const approverPresets = presetsRouter.createCaller(callerContext("approver"));
+	const logs = logsRouter.createCaller(callerContext("doer"));
+	await expect(presets.list({ householdId })).resolves.toEqual({ presets: [] });
+	await expect(presets.saveToQuickLog({ householdId, id: presetId })).rejects.toMatchObject({ code: "FORBIDDEN" });
+	await expect(approverPresets.saveToQuickLog({ householdId, id: presetId })).rejects.toMatchObject({
+		code: "NOT_FOUND",
+	});
+	await expect(logs.create({ householdId, type: "preset", presetId })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	await expect(doer.createPersonal({ householdId, presetId })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	expect(await mockPrisma.presetTaskOrder.count()).toBe(0);
+
+	await expect(doer.complete({ householdId, id: assignedTask.id })).resolves.toMatchObject({
+		entry: { status: "PENDING", assignedTaskId: assignedTask.id, points: 3, userId: "doer", presetId },
+	});
+});
+
+test("saving appends the existing personal item without changing board links or shared pickers", async () => {
+	const approver = assignments("approver");
+	const presets = presetsRouter.createCaller(callerContext("approver"));
+	const { preset: shared } = await presets.create({
+		householdId,
+		label: "First task",
+		bucket: "QUICK",
+		isShared: true,
+	});
+	const { assignedTask: task } = await approver.createPersonal({ householdId, label: "Second task" });
+	const { entry } = await approver.complete({ householdId, id: task.id });
+	const { preset: last } = await presets.create({
+		householdId,
+		label: "Third task",
+		bucket: "ROUTINE",
+		isShared: false,
+	});
+	const id = task.presetId;
+	await expect(presets.reorder({ householdId, orderedPresetIds: [last.id, shared.id] })).resolves.toEqual({ ok: true });
+
+	await presets.saveToQuickLog({ householdId, id });
+	await presets.saveToQuickLog({ householdId, id });
+	const { presets: visible } = await presets.list({ householdId });
+	expect(visible.map((preset) => preset.id)).toEqual([last.id, shared.id, id]);
+	expect(visible.at(-1)).toMatchObject({ isShared: false, createdById: "approver" });
+	expect(await mockPrisma.presetTaskOrder.count()).toBe(3);
+	await expect(presetsRouter.createCaller(callerContext("doer")).list({ householdId })).resolves.toMatchObject({
+		presets: [{ id: shared.id }],
+	});
+	await expect(getTaskSuggestions(householdId)).resolves.toEqual([{ id: shared.id, label: shared.label }]);
+	await expect(getTasksManageData({ householdId, userId: "approver", timeZone: "UTC" })).resolves.toMatchObject({
+		presets: [{ id: shared.id }],
+	});
+	expect(await mockPrisma.pointLog.findUniqueOrThrow({ where: { id: entry.id } })).toMatchObject({
+		presetId: id,
+		assignedTaskId: task.id,
+	});
+});
+
+test("shared one-off helper participates in the caller transaction and validates the household item and assignee", async () => {
+	const { preset } = await presetsRouter.createCaller(callerContext("approver")).create({
+		householdId,
+		label: "Wash sheets",
+		bucket: "QUICK",
+		isShared: true,
+	});
+	const input = { householdId, presetId: preset.id, assignedById: null, assigneeId: null };
+	await expect(
+		prisma.$transaction((tx) => createOneOffFromSharedPreset(tx, { ...input, assigneeId: "outsider" })),
+	).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	await expect(
+		prisma.$transaction((tx) => createOneOffFromSharedPreset(tx, { ...input, householdId: "other" })),
+	).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	await expect(
+		prisma.$transaction(async (tx) => {
+			await createOneOffFromSharedPreset(tx, input);
+			throw new Error("Could not record event");
+		}),
+	).rejects.toThrow("Could not record event");
+	expect(await mockPrisma.assignedTask.count()).toBe(0);
+	const task = await prisma.$transaction((tx) => createOneOffFromSharedPreset(tx, input));
+	expect(task).toMatchObject({ assignedToId: null, assignedById: null, presetId: preset.id, isRecurring: false });
+	await mockPrisma.presetTask.update({ where: { id: preset.id }, data: { archivedAt: new Date() } });
+	await expect(prisma.$transaction((tx) => createOneOffFromSharedPreset(tx, input))).rejects.toMatchObject({
+		code: "BAD_REQUEST",
+	});
 });

@@ -41,17 +41,7 @@ test("nullable-assignee migration preserves seeded tasks, log links, indexes and
 		deploy(sourceUrl, configPath);
 		await source.user.createMany({ data: [{ id: "creator" }, { id: "assignee" }] });
 		await source.household.create({ data: { id: "home", name: "Home", createdById: "creator" } });
-		await source.presetTask.create({
-			select: { id: true },
-			data: {
-				id: "preset",
-				householdId: "home",
-				createdById: "creator",
-				label: "Bins",
-				bucket: "QUICK",
-				isShared: true,
-			},
-		});
+		await source.$executeRaw`INSERT INTO "PresetTask" ("id", "householdId", "createdById", "label", "bucket", "isShared", "updatedAt") VALUES ('preset', 'home', 'creator', 'Bins', 'QUICK', true, CURRENT_TIMESTAMP)`;
 		for (const [id, isRecurring] of [
 			["recurring", true],
 			["one-off", false],

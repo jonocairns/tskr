@@ -35,17 +35,7 @@ test("archive migration upgrades existing tasks additively and preserves log lin
 		deploy(config);
 		await db.user.create({ data: { id: "creator" } });
 		await db.household.create({ data: { id: "home", name: "Home", createdById: "creator" } });
-		await db.presetTask.create({
-			select: { id: true },
-			data: {
-				id: "preset",
-				householdId: "home",
-				createdById: "creator",
-				label: "Bins",
-				bucket: "QUICK",
-				isShared: true,
-			},
-		});
+		await db.$executeRaw`INSERT INTO "PresetTask" ("id", "householdId", "createdById", "label", "bucket", "isShared", "updatedAt") VALUES ('preset', 'home', 'creator', 'Bins', 'QUICK', true, CURRENT_TIMESTAMP)`;
 		// The generated client knows archivedAt, but the pre-upgrade database does not.
 		await db.$executeRaw`INSERT INTO "AssignedTask" ("id", "householdId", "presetId", "assignedToId", "cadenceTarget", "cadenceIntervalMinutes") VALUES ('task', 'home', 'preset', 'creator', 1, 1440)`;
 		const log = await db.pointLog.create({

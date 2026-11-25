@@ -5,7 +5,15 @@ import { buildAssignedTaskEntries } from "@/lib/dashboard/assigned";
 import { mapPresetSummaries } from "@/lib/dashboard/presets";
 import { getHouseholdAssignedTasks } from "@/lib/dashboard/queries";
 import { applyUserPresetOrdering } from "@/lib/presetTaskOrdering";
+import { getSharedPresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
+
+export const getTaskSuggestions = (householdId: string) =>
+	prisma.presetTask.findMany({
+		where: getSharedPresetWhere(householdId),
+		select: { id: true, label: true },
+		orderBy: [{ label: "asc" }, { id: "asc" }],
+	});
 
 export const getTasksTodoData = async ({
 	householdId,
@@ -49,7 +57,7 @@ export const getTasksManageData = async ({
 			orderBy: { createdAt: "asc" },
 		}),
 		prisma.presetTask.findMany({
-			where: { householdId, isShared: true, archivedAt: null },
+			where: getSharedPresetWhere(householdId),
 			orderBy: { createdAt: "asc" },
 			select: {
 				id: true,

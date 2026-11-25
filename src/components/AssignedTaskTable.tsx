@@ -18,6 +18,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Progress } from "@/components/ui/Progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
+import { LOG_UNDO_DURATION_MS, useLogUndo } from "@/hooks/useLogUndo";
 import { useRelativeWhen } from "@/hooks/useRelativeWhen";
 import { useToast } from "@/hooks/useToast";
 import { formatCadenceInterval, getBucketLabels } from "@/lib/assignedTasksCadence";
@@ -34,6 +35,7 @@ export type AssignedTaskEntry = {
 	state: "available" | "awaitingApproval";
 	pendingCompleters: Array<string | null>;
 	presetId: string;
+	ownsListOnlyItem: boolean;
 	label: string;
 	bucket: DurationKey;
 	points: number;
@@ -55,6 +57,7 @@ type Props = {
 	timeFormat: TimeFormat;
 	collapseOthers?: boolean;
 	mineLabel?: string;
+	canSaveToQuickLog?: boolean;
 };
 
 export const AssignedTaskTable = ({
@@ -65,10 +68,12 @@ export const AssignedTaskTable = ({
 	timeFormat,
 	collapseOthers = true,
 	mineLabel,
+	canSaveToQuickLog = false,
 }: Props) => {
 	const router = useRouter();
 	const { toast } = useToast();
 	const { t } = useTranslation();
+	const undoAction = useLogUndo();
 	// Keep the last entry rendered while the dialog animates closed.
 	const [confirmEntry, setConfirmEntry] = useState<AssignedTaskEntry | null>(null);
 	const [confirmOpen, setConfirmOpen] = useState(false);
@@ -91,6 +96,9 @@ export const AssignedTaskTable = ({
 				description: isPendingApproval
 					? t("Completion logged and waiting on approval.")
 					: t("Completion logged and points added."),
+				variant: isPendingApproval ? "warning" : "success",
+				duration: LOG_UNDO_DURATION_MS,
+				action: undoAction(result.entry.id),
 			});
 			router.refresh();
 		},
@@ -101,6 +109,16 @@ export const AssignedTaskTable = ({
 				variant: "destructive",
 			});
 			if (error.data?.code === "BAD_REQUEST") router.refresh();
+		},
+	});
+	const saveToQuickLog = trpc.presets.saveToQuickLog.useMutation({
+		onSuccess: () => {
+			toast({ title: t("Saved to Quick log"), variant: "success" });
+			router.refresh();
+		},
+		onError: (error) => {
+			toast({ title: t("Unable to save to Quick log"), description: error.message, variant: "destructive" });
+			router.refresh();
 		},
 	});
 
@@ -165,6 +183,18 @@ export const AssignedTaskTable = ({
 										<span className="text-xs text-muted-foreground">
 											{t("Resets {{when}}", { when: formatWhen(entry.nextResetAt) })}
 										</span>
+									) : null}
+									{canSaveToQuickLog && entry.ownsListOnlyItem ? (
+										<Button
+											type="button"
+											variant="link"
+											size="sm"
+											className="h-auto justify-start whitespace-normal p-0 text-left text-xs"
+											disabled={saveToQuickLog.isPending}
+											onClick={() => saveToQuickLog.mutate({ householdId, id: entry.presetId })}
+										>
+											{t("Save to Quick log")}
+										</Button>
 									) : null}
 								</div>
 							</TableCell>

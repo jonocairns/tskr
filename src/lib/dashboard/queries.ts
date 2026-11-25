@@ -23,7 +23,7 @@ export const getHouseholdAssignedTasks = (householdId: string) =>
 		},
 		include: {
 			assignedTo: { select: { id: true, name: true, email: true } },
-			preset: { select: { id: true, label: true, bucket: true } },
+			preset: { select: { id: true, label: true, bucket: true, showInQuickLog: true, createdById: true } },
 			logs: {
 				where: {
 					revertedAt: null,

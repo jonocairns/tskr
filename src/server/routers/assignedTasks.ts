@@ -12,6 +12,12 @@ import {
 import { createPresetWithOrdering } from "@/lib/presetTaskOrderManagement";
 import { prisma } from "@/lib/prisma";
 import { DEFAULT_TIME_ZONE } from "@/lib/timeZones";
+import {
+	assertHouseholdAssignee,
+	createOneOffFromSharedPreset,
+	createPersonalOneOff,
+	requireSharedTaskPreset,
+} from "@/server/assignedTaskCreation";
 import { ensureAssignedTaskCapacity, getAssignedTaskStatus, lockAssignedTask } from "@/server/assignedTaskState";
 import { notifyTaskCompleted, writePresetCompletion } from "@/server/presetCompletion";
 import { approverProcedure, householdProcedure, router } from "@/server/trpc";
@@ -36,6 +42,11 @@ const createAssignedTaskWithPresetSchema = assignmentFieldsSchema.extend({
 		approvalOverride: presetApprovalOverrideSchema,
 	}),
 });
+
+const createPersonalTaskSchema = z.union([
+	z.strictObject({ householdId: z.string().min(1), label: presetLabelSchema }),
+	z.strictObject({ householdId: z.string().min(1), presetId: z.string().min(1) }),
+]);
 
 const updateAssignedTaskSchema = z
 	.object({
@@ -67,23 +78,6 @@ const deleteAssignedTaskSchema = z.object({
 
 type AssignmentFields = z.infer<typeof assignmentFieldsSchema>;
 
-const assertHouseholdAssignee = async (
-	db: Pick<typeof prisma, "householdMember">,
-	householdId: string,
-	assigneeId: string | null | undefined,
-) => {
-	if (!assigneeId) {
-		return;
-	}
-	const member = await db.householdMember.findFirst({
-		where: { householdId, userId: assigneeId },
-		select: { id: true },
-	});
-	if (!member) {
-		throw new TRPCError({ code: "BAD_REQUEST", message: "Assignee not found in household" });
-	}
-};
-
 const buildAssignedTaskData = (
 	householdId: string,
 	presetId: string,
@@ -101,6 +95,22 @@ const buildAssignedTaskData = (
 });
 
 export const assignedTasksRouter = router({
+	createPersonal: householdProcedure(createPersonalTaskSchema).mutation(async ({ ctx, input }) => {
+		const householdId = ctx.household.id;
+		const userId = ctx.session.user.id;
+		const assignedTask = await prisma.$transaction((tx) =>
+			"label" in input
+				? createPersonalOneOff(tx, { householdId, userId, label: input.label })
+				: createOneOffFromSharedPreset(tx, {
+						householdId,
+						presetId: input.presetId,
+						assignedById: userId,
+						assigneeId: userId,
+					}),
+		);
+		return { assignedTask };
+	}),
+
 	create: approverProcedure(createAssignedTaskSchema).mutation(async ({ ctx, input }) => {
 		const householdId = ctx.household.id;
 		const { presetId, ...assignment } = input;
@@ -109,14 +119,7 @@ export const assignedTasksRouter = router({
 			return await prisma.$transaction(async (tx) => {
 				await lockAssignedTask(tx, "", householdId);
 				await assertHouseholdAssignee(tx, householdId, assignment.assigneeId);
-				const preset = await tx.presetTask.findFirst({
-					where: { id: presetId, householdId, archivedAt: null },
-					select: { id: true, isShared: true },
-				});
-				if (!preset) throw new TRPCError({ code: "BAD_REQUEST", message: "Task not found" });
-				if (!preset.isShared) {
-					throw new TRPCError({ code: "BAD_REQUEST", message: "Only shared tasks can be added to the list" });
-				}
+				const preset = await requireSharedTaskPreset(tx, householdId, presetId);
 				const assignedTask = await tx.assignedTask.create({
 					data: buildAssignedTaskData(householdId, preset.id, ctx.session.user.id, assignment),
 				});
@@ -173,15 +176,7 @@ export const assignedTasksRouter = router({
 			if (!task) {
 				throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
 			}
-			if (input.assigneeId) {
-				const member = await tx.householdMember.findFirst({
-					where: { householdId, userId: input.assigneeId },
-					select: { id: true },
-				});
-				if (!member) {
-					throw new TRPCError({ code: "BAD_REQUEST", message: "Assignee not found in household" });
-				}
-			}
+			await assertHouseholdAssignee(tx, householdId, input.assigneeId);
 
 			const isRecurring = input.isRecurring ?? task.isRecurring;
 			const cadenceTarget = isRecurring ? (input.cadenceTarget ?? task.cadenceTarget) : 1;

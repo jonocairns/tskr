@@ -360,6 +360,7 @@ model PresetTask {
   templateKey String?
   iconKey     String?
   isShared    Boolean   @default(false)
+  showInQuickLog Boolean @default(true)
   approvalOverride ApprovalOverride?
   archivedAt DateTime?
   logs        PointLog[]

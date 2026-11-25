@@ -68,7 +68,8 @@ test("Quick log archive migration preserves tasks, orders, logs and unrelated sc
 		const beforeSchema = await unrelatedSchema();
 		const beforeIndexes = await presetTaskIndexes();
 		await db.$disconnect();
-		deploy();
+		cpSync(join("prisma/migrations", migration), join(oldMigrations, migration), { recursive: true });
+		deploy(config);
 		expect(await db.$queryRaw`SELECT * FROM "PresetTask"`).toEqual(
 			beforeTask.map((task) => ({ ...task, archivedAt: null })),
 		);

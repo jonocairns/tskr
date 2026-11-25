@@ -5,6 +5,7 @@ import { LiveRefresh } from "@/components/LiveRefresh";
 import { ManageTasksPanel } from "@/components/ManageTasksPanel";
 import { PageHeader } from "@/components/PageHeader";
 import { PageShell } from "@/components/PageShell";
+import { QuickAddTask } from "@/components/QuickAddTask";
 import { RewardProgressBadge } from "@/components/RewardProgressBadge";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
 import { WeekViewRangeControls } from "@/components/WeekViewRangeControls";
@@ -15,7 +16,7 @@ import { prisma } from "@/lib/prisma";
 import { getRewardBadgeData } from "@/lib/rewardBadgeData";
 import { getHouseholdContext } from "@/lib/serverAuth";
 import { buildTasksHref, getSingleSearchParamValue, resolveTasksTab, type TasksSearchParams } from "@/lib/tasks/href";
-import { getTasksManageData, getTasksTodoData } from "@/lib/tasks/queries";
+import { getTaskSuggestions, getTasksManageData, getTasksTodoData } from "@/lib/tasks/queries";
 import { cn } from "@/lib/utils";
 import { parseWeekViewRange } from "@/lib/week-view/buildTimeline";
 import { getWeekViewMemberCookieName, resolveWeekViewMember } from "@/lib/week-view/memberFilter";
@@ -73,15 +74,18 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 	const range = parseWeekViewRange({ ...(tab === "manage" ? {} : rangeParams), timeZone: settings.timeZone });
 	const doneData =
 		tab === "done" ? await getWeekViewData({ householdId, userId: selectedUserId, range, ...settings }) : null;
-	const todoEntries =
+	const [todoEntries, taskSuggestions] =
 		tab === "todo"
-			? await getTasksTodoData({
-					householdId,
-					actingUserId: userId,
-					userId: selectedUserId,
-					timeZone: settings.timeZone,
-				})
-			: [];
+			? await Promise.all([
+					getTasksTodoData({
+						householdId,
+						actingUserId: userId,
+						userId: selectedUserId,
+						timeZone: settings.timeZone,
+					}),
+					getTaskSuggestions(householdId),
+				])
+			: [[], []];
 	const manageData =
 		tab === "manage" ? await getTasksManageData({ householdId, userId, timeZone: settings.timeZone }) : null;
 	const memberOptions = [
@@ -189,10 +193,12 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 			) : (
 				<Card>
 					<CardHeader>{controls}</CardHeader>
-					<CardContent>
+					<CardContent className="space-y-6">
+						<QuickAddTask householdId={householdId} suggestions={taskSuggestions} />
 						<AssignedTaskTable
 							householdId={householdId}
 							entries={todoEntries}
+							canSaveToQuickLog={membership.role !== "DOER"}
 							mineLabel={
 								selectedUserId !== "all" && selectedUserId !== userId
 									? members.find((member) => member.id === selectedUserId)?.name

@@ -15,12 +15,14 @@ type CreatePresetWithOrderingInput = {
 	approvalOverride?: "REQUIRE" | "SKIP" | null;
 };
 
-export const createPresetWithOrdering = async (
-	tx: Pick<typeof prisma, "presetTask" | "presetTaskOrder">,
-	input: CreatePresetWithOrderingInput,
+type PresetOrderTransaction = Pick<typeof prisma, "presetTask" | "presetTaskOrder">;
+
+export const appendPresetOrder = async (
+	tx: PresetOrderTransaction,
+	{ householdId, userId, presetId }: { householdId: string; userId: string; presetId: string },
 ) => {
 	const visiblePresets = await tx.presetTask.findMany({
-		where: getVisiblePresetWhere(input.householdId, input.userId),
+		where: { ...getVisiblePresetWhere(householdId, userId), id: { not: presetId } },
 		select: {
 			id: true,
 			createdAt: true,
@@ -30,8 +32,8 @@ export const createPresetWithOrdering = async (
 	const existingOrders = visiblePresetIds.length
 		? await tx.presetTaskOrder.findMany({
 				where: {
-					householdId: input.householdId,
-					userId: input.userId,
+					householdId,
+					userId,
 					presetId: { in: visiblePresetIds },
 				},
 				select: {
@@ -49,15 +51,15 @@ export const createPresetWithOrdering = async (
 				tx.presetTaskOrder.upsert({
 					where: {
 						householdId_userId_presetId: {
-							householdId: input.householdId,
-							userId: input.userId,
+							householdId,
+							userId,
 							presetId: preset.id,
 						},
 					},
 					update: { sortOrder: index },
 					create: {
-						householdId: input.householdId,
-						userId: input.userId,
+						householdId,
+						userId,
 						presetId: preset.id,
 						sortOrder: index,
 					},
@@ -70,6 +72,15 @@ export const createPresetWithOrdering = async (
 		? orderedVisiblePresets.length
 		: existingOrders.reduce((maxSortOrder, entry) => Math.max(maxSortOrder, entry.sortOrder), -1) + 1;
 
+	await tx.presetTaskOrder.upsert({
+		where: { householdId_userId_presetId: { householdId, userId, presetId } },
+		update: { sortOrder: nextSortOrder },
+		create: { householdId, userId, presetId, sortOrder: nextSortOrder },
+	});
+	return nextSortOrder;
+};
+
+export const createPresetWithOrdering = async (tx: PresetOrderTransaction, input: CreatePresetWithOrderingInput) => {
 	const createdPreset = await tx.presetTask.create({
 		data: {
 			householdId: input.householdId,
@@ -94,22 +105,10 @@ export const createPresetWithOrdering = async (
 		},
 	});
 
-	await tx.presetTaskOrder.upsert({
-		where: {
-			householdId_userId_presetId: {
-				householdId: input.householdId,
-				userId: input.userId,
-				presetId: createdPreset.id,
-			},
-		},
-		update: { sortOrder: nextSortOrder },
-		create: {
-			householdId: input.householdId,
-			userId: input.userId,
-			presetId: createdPreset.id,
-			sortOrder: nextSortOrder,
-		},
+	const sortOrder = await appendPresetOrder(tx, {
+		householdId: input.householdId,
+		userId: input.userId,
+		presetId: createdPreset.id,
 	});
-
-	return { preset: createdPreset, sortOrder: nextSortOrder };
+	return { preset: createdPreset, sortOrder };
 };

@@ -10,7 +10,7 @@ type AssignedTaskRecord = {
 	cadenceTarget: number;
 	cadenceIntervalMinutes: number;
 	isRecurring: boolean;
-	preset: { id: string; label: string; bucket: string } | null;
+	preset: { id: string; label: string; bucket: string; showInQuickLog?: boolean; createdById?: string } | null;
 	logs: Array<{ createdAt: Date; status: string; user: { id: string; name: string | null; email: string | null } }>;
 };
 
@@ -92,6 +92,7 @@ export const buildAssignedTaskEntries = ({
 				state: state.isActive ? "available" : "awaitingApproval",
 				pendingCompleters: Array.from(pendingUsers.values()),
 				presetId: task.preset.id,
+				ownsListOnlyItem: task.preset.showInQuickLog === false && task.preset.createdById === userId,
 				label: task.preset.label,
 				bucket,
 				points: getBucketPoints(bucket),

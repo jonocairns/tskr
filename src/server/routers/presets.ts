@@ -11,9 +11,9 @@ import {
 } from "@/lib/presetInput";
 import { validatePresetReorderPayload } from "@/lib/presetReorderValidation";
 import { applyUserPresetOrdering } from "@/lib/presetTaskOrdering";
-import { createPresetWithOrdering } from "@/lib/presetTaskOrderManagement";
+import { appendPresetOrder, createPresetWithOrdering } from "@/lib/presetTaskOrderManagement";
 import { shouldClearTemplateKeyOnPresetUpdate } from "@/lib/presetTemplateKey";
-import { getVisiblePresetWhere } from "@/lib/presetVisibility";
+import { getReusablePresetWhere, getVisiblePresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
 import { lockAssignedTask } from "@/server/assignedTaskState";
 import { approverProcedure, householdProcedure, router } from "@/server/trpc";
@@ -117,9 +117,35 @@ export const presetsRouter = router({
 		return { preset: { ...preset, sortOrder } };
 	}),
 
+	saveToQuickLog: approverProcedure(deletePresetSchema).mutation(async ({ ctx, input }) => {
+		const householdId = ctx.household.id;
+		const userId = ctx.session.user.id;
+		const { id } = input;
+
+		return prisma.$transaction(async (tx) => {
+			await lockAssignedTask(tx, "", householdId);
+			const preset = await tx.presetTask.findFirst({
+				where: { id, householdId, createdById: userId, archivedAt: null },
+				select: { showInQuickLog: true },
+			});
+			if (!preset) throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
+			if (!preset.showInQuickLog) {
+				await tx.presetTask.update({ where: { id }, data: { showInQuickLog: true } });
+				await appendPresetOrder(tx, { householdId, userId, presetId: id });
+			}
+			return { ok: true };
+		});
+	}),
+
 	usage: approverProcedure(deletePresetSchema).query(async ({ ctx, input }) => {
 		const tasks = await prisma.assignedTask.findMany({
-			where: { householdId: ctx.household.id, presetId: input.id, status: "ACTIVE", archivedAt: null },
+			where: {
+				householdId: ctx.household.id,
+				presetId: input.id,
+				status: "ACTIVE",
+				archivedAt: null,
+				preset: getVisiblePresetWhere(ctx.household.id, ctx.session.user.id),
+			},
 			select: {
 				id: true,
 				preset: { select: { label: true } },
@@ -135,88 +161,88 @@ export const presetsRouter = router({
 		const householdId = ctx.household.id;
 		const userId = ctx.session.user.id;
 
-		const preset = await prisma.presetTask.findFirst({
-			where: { id, householdId, archivedAt: null },
-			select: {
-				id: true,
-				createdById: true,
-				isShared: true,
-				label: true,
-				bucket: true,
-				templateKey: true,
-				iconKey: true,
-			},
-		});
-
-		if (!preset) {
-			throw new TRPCError({ code: "NOT_FOUND", message: "Quick log task not found" });
-		}
-
-		const isOwner = preset.createdById === userId;
-		if (!preset.isShared && !isOwner) {
-			throw new TRPCError({ code: "NOT_FOUND", message: "Quick log task not found" });
-		}
-
-		if (updates.isShared !== undefined && updates.isShared !== preset.isShared && !isOwner) {
-			throw new TRPCError({ code: "FORBIDDEN", message: "Only the owner can change sharing" });
-		}
-		if (updates.isShared === false && preset.isShared) {
-			const activeTask = await prisma.assignedTask.findFirst({
-				where: { householdId, presetId: id, status: "ACTIVE", archivedAt: null },
-				select: { id: true },
-			});
-			if (activeTask) {
-				throw new TRPCError({
-					code: "BAD_REQUEST",
-					message: "Cannot make this task personal while it is on the household task list",
-				});
-			}
-		}
-
-		const clearTemplateKey = shouldClearTemplateKeyOnPresetUpdate({
-			templateKey: preset.templateKey,
-			currentLabel: preset.label,
-			currentBucket: preset.bucket,
-			nextLabel: updates.label,
-			nextBucket: updates.bucket,
-		});
-
-		const updated = await prisma.presetTask.update({
-			where: { id },
-			data: {
-				label: updates.label,
-				bucket: updates.bucket,
-				templateKey: clearTemplateKey ? null : undefined,
-				iconKey: updates.iconKey === undefined ? undefined : updates.iconKey,
-				isShared: isOwner ? updates.isShared : undefined,
-				approvalOverride: updates.approvalOverride === undefined ? undefined : updates.approvalOverride,
-			},
-			select: {
-				id: true,
-				householdId: true,
-				label: true,
-				bucket: true,
-				templateKey: true,
-				iconKey: true,
-				isShared: true,
-				createdById: true,
-				approvalOverride: true,
-				createdAt: true,
-			},
-		});
-
-		const presetOrder = await prisma.presetTaskOrder.findUnique({
-			where: {
-				householdId_userId_presetId: {
-					householdId,
-					userId,
-					presetId: updated.id,
+		return prisma.$transaction(async (tx) => {
+			await lockAssignedTask(tx, "", householdId);
+			const preset = await tx.presetTask.findFirst({
+				where: { id, ...getVisiblePresetWhere(householdId, userId) },
+				select: {
+					id: true,
+					createdById: true,
+					isShared: true,
+					label: true,
+					bucket: true,
+					templateKey: true,
+					iconKey: true,
 				},
-			},
-			select: { sortOrder: true },
-		});
+			});
 
-		return { preset: { ...updated, sortOrder: presetOrder?.sortOrder ?? 0 } };
+			if (!preset) {
+				throw new TRPCError({ code: "NOT_FOUND", message: "Quick log task not found" });
+			}
+
+			const isOwner = preset.createdById === userId;
+
+			if (updates.isShared !== undefined && updates.isShared !== preset.isShared && !isOwner) {
+				throw new TRPCError({ code: "FORBIDDEN", message: "Only the owner can change sharing" });
+			}
+			if (updates.isShared === false && preset.isShared) {
+				const activeTask = await tx.assignedTask.findFirst({
+					where: { householdId, presetId: id, status: "ACTIVE", archivedAt: null },
+					select: { id: true },
+				});
+				if (activeTask) {
+					throw new TRPCError({
+						code: "BAD_REQUEST",
+						message: "Cannot make this task personal while it is on the household task list",
+					});
+				}
+			}
+
+			const clearTemplateKey = shouldClearTemplateKeyOnPresetUpdate({
+				templateKey: preset.templateKey,
+				currentLabel: preset.label,
+				currentBucket: preset.bucket,
+				nextLabel: updates.label,
+				nextBucket: updates.bucket,
+			});
+
+			const updated = await tx.presetTask.update({
+				where: { id },
+				data: {
+					label: updates.label,
+					bucket: updates.bucket,
+					templateKey: clearTemplateKey ? null : undefined,
+					iconKey: updates.iconKey === undefined ? undefined : updates.iconKey,
+					isShared: isOwner ? updates.isShared : undefined,
+					approvalOverride: updates.approvalOverride === undefined ? undefined : updates.approvalOverride,
+				},
+				select: {
+					id: true,
+					householdId: true,
+					label: true,
+					bucket: true,
+					templateKey: true,
+					iconKey: true,
+					isShared: true,
+					createdById: true,
+					approvalOverride: true,
+					createdAt: true,
+				},
+			});
+
+			const presetOrder = await tx.presetTaskOrder.findUnique({
+				where: {
+					householdId_userId_presetId: {
+						householdId,
+						userId,
+						presetId: updated.id,
+					},
+				},
+				select: { sortOrder: true },
+			});
+
+			return { preset: { ...updated, sortOrder: presetOrder?.sortOrder ?? 0 } };
+		});
 	}),
 
 	delete: approverProcedure(deletePresetSchema).mutation(async ({ ctx, input }) => {
@@ -227,7 +253,7 @@ export const presetsRouter = router({
 			// A no-match update still acquires SQLite's write lock before any reads.
 			await lockAssignedTask(tx, "", householdId);
 			const preset = await tx.presetTask.findFirst({
-				where: { id: input.id, createdById: userId, householdId, archivedAt: null },
+				where: { id: input.id, createdById: userId, ...getReusablePresetWhere(householdId) },
 				select: { id: true },
 			});
 			if (!preset) throw new TRPCError({ code: "NOT_FOUND", message: "Quick log task not found" });
@@ -247,23 +273,20 @@ export const presetsRouter = router({
 		const householdId = ctx.household.id;
 		const userId = ctx.session.user.id;
 
-		const visiblePresetIds = (
-			await prisma.presetTask.findMany({
+		return prisma.$transaction(async (tx) => {
+			await lockAssignedTask(tx, "", householdId);
+			const visiblePresets = await tx.presetTask.findMany({
 				where: getVisiblePresetWhere(householdId, userId),
 				select: { id: true },
-			})
-		).map((preset) => preset.id);
+			});
+			const visiblePresetIds = visiblePresets.map((preset) => preset.id);
 
-		const validation = validatePresetReorderPayload({
-			orderedPresetIds: input.orderedPresetIds,
-			visiblePresetIds,
-		});
-		if (!validation.ok) {
-			throw new TRPCError({ code: validation.code, message: validation.message });
-		}
-		const { uniquePresetIds } = validation;
+			const validation = validatePresetReorderPayload({ orderedPresetIds: input.orderedPresetIds, visiblePresetIds });
+			if (!validation.ok) {
+				throw new TRPCError({ code: validation.code, message: validation.message });
+			}
+			const { uniquePresetIds } = validation;
 
-		await prisma.$transaction(async (tx) => {
 			await tx.presetTaskOrder.deleteMany({
 				where: {
 					householdId,
@@ -282,8 +305,7 @@ export const presetsRouter = router({
 					sortOrder: index,
 				})),
 			});
+			return { ok: true };
 		});
-
-		return { ok: true };
 	}),
 });
