@@ -86,6 +86,7 @@ test("adds a personal task from another member's view and undoes a pending compl
 	const done = page.getByRole("listitem").filter({ hasText: label });
 	await expect(done).toContainText("Pending approval");
 	await expect(done).toContainText("3 pts");
+	await expect(done.getByRole("button", { name: "Save to Quick log" })).toHaveCount(0);
 	const otherCompletion = page.getByRole("listitem").filter({ hasText: otherLabel });
 	await expect(otherCompletion).toContainText(`Completed by ${USERS.member.name}`);
 	await expect(otherCompletion).toContainText(`Assigned to ${USERS.approver.name}`);
@@ -103,7 +104,7 @@ test("adds a personal task from another member's view and undoes a pending compl
 test.describe("as an approver", () => {
 	test.use({ storageState: AUTH_STATE.approver });
 
-	test("saves a list-only task explicitly and reuses a shared suggestion with Quick log matching", async ({ page }) => {
+	test("saves a completed list-only task from Done and Quick logs a shared suggestion", async ({ page }) => {
 		const { householdId, userIds } = await createHousehold([{ user: "approver", role: "APPROVER" }]);
 		const sharedLabel = "Fold the linens";
 		const typedLabel = "Fold the throws";
@@ -123,7 +124,18 @@ test.describe("as an approver", () => {
 		await expect(page.getByText(`Counted towards ${sharedLabel}`, { exact: true })).toBeVisible();
 
 		await openTasks(page, householdId);
-		const save = page.getByRole("button", { name: "Save to Quick log" });
+		const complete = page.getByRole("button", { name: `Complete ${typedLabel}` });
+		await expect(page.getByRole("button", { name: "Save to Quick log" })).toBeVisible();
+		await complete.click();
+		await expect(complete).toHaveCount(0);
+		await page.getByRole("link", { name: "Done", exact: true }).click();
+		const done = page.getByRole("listitem").filter({ hasText: typedLabel });
+		await expect(done).toBeVisible();
+		await expect(done).not.toContainText("Pending approval");
+		const save = done.getByRole("button", { name: "Save to Quick log" });
+		const sharedDone = page.getByRole("listitem").filter({ hasText: sharedLabel });
+		await expect(sharedDone).toBeVisible();
+		await expect(sharedDone.getByRole("button", { name: "Save to Quick log" })).toHaveCount(0);
 		await save.click();
 		await expect(page.getByText("Saved to Quick log", { exact: true })).toBeVisible();
 		await expect(save).toHaveCount(0);

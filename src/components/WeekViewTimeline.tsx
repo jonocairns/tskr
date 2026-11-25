@@ -3,6 +3,7 @@
 import { CheckCircle2Icon, Clock3Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { SaveToQuickLogButton } from "@/components/SaveToQuickLogButton";
 import { Badge } from "@/components/ui/Badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
 import { getBucketLabels } from "@/lib/assignedTasksCadence";
@@ -21,6 +22,7 @@ type Labels = {
 };
 
 type Props = {
+	householdId: string;
 	entries: WeekViewTimelineEntry[];
 	header?: ReactNode;
 	labels: Labels;
@@ -91,7 +93,7 @@ const formatRelativeDayLabel = ({
 	return dateLabel;
 };
 
-export const WeekViewTimeline = ({ entries, header, labels, timeFormat, timeZone }: Props) => {
+export const WeekViewTimeline = ({ householdId, entries, header, labels, timeFormat, timeZone }: Props) => {
 	const { t } = useTranslation();
 	const groups = groupEntriesByDay(entries, { timeZone });
 	const todayNumber = getTimeZoneDayNumber(new Date(), timeZone);
@@ -112,6 +114,7 @@ export const WeekViewTimeline = ({ entries, header, labels, timeFormat, timeZone
 							return (
 								<DayGroup
 									key={group.dayNumber}
+									householdId={householdId}
 									dayLabel={formatRelativeDayLabel({
 										dayNumber: group.dayNumber,
 										dateLabel: friendlyDateLabel,
@@ -140,6 +143,7 @@ const EmptyState = ({ title, description }: { title: string; description: string
 );
 
 type DayGroupProps = {
+	householdId: string;
 	dayLabel: string;
 	entries: WeekViewTimelineEntry[];
 	labels: Labels;
@@ -147,13 +151,19 @@ type DayGroupProps = {
 	timeZone: string;
 };
 
-const DayGroup = ({ dayLabel, entries, labels, timeFormat, timeZone }: DayGroupProps) => (
+const DayGroup = ({ householdId, dayLabel, entries, labels, timeFormat, timeZone }: DayGroupProps) => (
 	<section>
 		<h2 className="text-sm font-semibold uppercase tracking-[0.2em] text-muted-foreground">{dayLabel}</h2>
 		<ol className="mt-2 divide-y divide-border/50">
 			{entries.map((entry) => (
 				<li key={entry.id}>
-					<TimelineEntry entry={entry} labels={labels} timeFormat={timeFormat} timeZone={timeZone} />
+					<TimelineEntry
+						householdId={householdId}
+						entry={entry}
+						labels={labels}
+						timeFormat={timeFormat}
+						timeZone={timeZone}
+					/>
 				</li>
 			))}
 		</ol>
@@ -161,13 +171,14 @@ const DayGroup = ({ dayLabel, entries, labels, timeFormat, timeZone }: DayGroupP
 );
 
 type TimelineEntryProps = {
+	householdId: string;
 	entry: WeekViewTimelineEntry;
 	labels: Labels;
 	timeFormat: TimeFormat;
 	timeZone: string;
 };
 
-const TimelineEntry = ({ entry, labels, timeFormat, timeZone }: TimelineEntryProps) => {
+const TimelineEntry = ({ householdId, entry, labels, timeFormat, timeZone }: TimelineEntryProps) => {
 	const { t } = useTranslation();
 	const appearance = getEntryAppearance(entry, labels);
 	const Icon = appearance.icon;
@@ -231,6 +242,9 @@ const TimelineEntry = ({ entry, labels, timeFormat, timeZone }: TimelineEntryPro
 						</span>
 					))}
 				</div>
+				{entry.saveToQuickLogPresetId ? (
+					<SaveToQuickLogButton householdId={householdId} presetId={entry.saveToQuickLogPresetId} />
+				) : null}
 			</div>
 		</div>
 	);

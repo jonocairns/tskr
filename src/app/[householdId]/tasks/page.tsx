@@ -72,8 +72,17 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 		preset: getSingleSearchParamValue(resolvedSearchParams.preset),
 	};
 	const range = parseWeekViewRange({ ...(tab === "manage" ? {} : rangeParams), timeZone: settings.timeZone });
+	const canSaveToQuickLog = membership.role !== "DOER";
 	const doneData =
-		tab === "done" ? await getWeekViewData({ householdId, userId: selectedUserId, range, ...settings }) : null;
+		tab === "done"
+			? await getWeekViewData({
+					householdId,
+					userId: selectedUserId,
+					saveToQuickLogForUserId: canSaveToQuickLog ? userId : undefined,
+					range,
+					...settings,
+				})
+			: null;
 	const [todoEntries, taskSuggestions] =
 		tab === "todo"
 			? await Promise.all([
@@ -178,6 +187,7 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 				/>
 			) : doneData ? (
 				<WeekViewTimeline
+					householdId={householdId}
 					header={controls}
 					entries={doneData.timeline}
 					timeZone={settings.timeZone}
@@ -198,7 +208,7 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 						<AssignedTaskTable
 							householdId={householdId}
 							entries={todoEntries}
-							canSaveToQuickLog={membership.role !== "DOER"}
+							canSaveToQuickLog={canSaveToQuickLog}
 							mineLabel={
 								selectedUserId !== "all" && selectedUserId !== userId
 									? members.find((member) => member.id === selectedUserId)?.name

@@ -39,6 +39,7 @@ const makeLog = (overrides: Partial<CompletedLogRecord> = {}): CompletedLogRecor
 	createdAt: atZoned(TIME_ZONE, 2024, 1, 2, 9, 0),
 	assignedTaskId: null,
 	assignedTask: null,
+	preset: null,
 	user: { id: "sam", name: "Sam", email: null },
 	...overrides,
 });

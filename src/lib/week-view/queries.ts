@@ -32,6 +32,7 @@ export const getWeekViewData = async ({
 	householdId,
 	range,
 	userId,
+	saveToQuickLogForUserId,
 	dateFormat,
 	timeFormat,
 	timeZone,
@@ -39,6 +40,7 @@ export const getWeekViewData = async ({
 	householdId: string;
 	range: WeekViewRange;
 	userId: string;
+	saveToQuickLogForUserId?: string;
 	dateFormat: DateFormat;
 	timeFormat: TimeFormat;
 	timeZone: string;
@@ -66,6 +68,7 @@ export const getWeekViewData = async ({
 			assignedTask: {
 				select: { assignedTo: { select: { id: true, name: true, email: true } } },
 			},
+			preset: { select: { id: true, createdById: true, archivedAt: true, showInQuickLog: true } },
 			user: { select: { id: true, name: true, email: true } },
 		},
 		orderBy: { createdAt: "asc" },
@@ -77,6 +80,7 @@ export const getWeekViewData = async ({
 		timeFormat,
 		...buildWeekViewTimeline({
 			completedLogs,
+			saveToQuickLogForUserId,
 		}),
 	};
 };

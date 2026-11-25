@@ -3,7 +3,7 @@
 import { CheckIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-
+import { SaveToQuickLogButton } from "@/components/SaveToQuickLogButton";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -111,16 +111,6 @@ export const AssignedTaskTable = ({
 			if (error.data?.code === "BAD_REQUEST") router.refresh();
 		},
 	});
-	const saveToQuickLog = trpc.presets.saveToQuickLog.useMutation({
-		onSuccess: () => {
-			toast({ title: t("Saved to Quick log"), variant: "success" });
-			router.refresh();
-		},
-		onError: (error) => {
-			toast({ title: t("Unable to save to Quick log"), description: error.message, variant: "destructive" });
-			router.refresh();
-		},
-	});
 
 	const handleComplete = (taskId: string) => {
 		completeMutation.mutate({ householdId, id: taskId });
@@ -185,16 +175,7 @@ export const AssignedTaskTable = ({
 										</span>
 									) : null}
 									{canSaveToQuickLog && entry.ownsListOnlyItem ? (
-										<Button
-											type="button"
-											variant="link"
-											size="sm"
-											className="h-auto justify-start whitespace-normal p-0 text-left text-xs"
-											disabled={saveToQuickLog.isPending}
-											onClick={() => saveToQuickLog.mutate({ householdId, id: entry.presetId })}
-										>
-											{t("Save to Quick log")}
-										</Button>
+										<SaveToQuickLogButton householdId={householdId} presetId={entry.presetId} />
 									) : null}
 								</div>
 							</TableCell>
