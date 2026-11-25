@@ -9,13 +9,11 @@ import { mcpTaskTokenPattern } from "@/lib/tasks/mcpInput";
 import { lockAssignedTask } from "@/server/assignedTaskState";
 import { householdProcedure, router } from "@/server/trpc";
 
-type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
-
 export const canAssignWithMcpCredential = (scope: McpTaskScope, role: HouseholdRole) =>
 	scope === "ASSIGN" && role !== "DOER";
 
-export const getMcpTaskCredential = async (tx: TransactionClient, token: string) => {
-	const credential = await tx.mcpTaskCredential.findUnique({
+export const getMcpTaskCredential = async (db: Pick<typeof prisma, "mcpTaskCredential">, token: string) => {
+	const credential = await db.mcpTaskCredential.findUnique({
 		where: { tokenHash: createHash("sha256").update(token).digest("hex"), revokedAt: null },
 		select: {
 			scope: true,

@@ -53,9 +53,9 @@ await mcpCredential("issue", {
 ## Configure the client
 
 Use the following server entry in a local MCP client that supports stdio and
-environment-variable references. In Copilot, this example goes in the workspace's
-`.mcp.json`. Start the client's runtime from the shell that holds
-`TSKR_MCP_TOKEN`. [Copilot MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+environment-variable references. For GitHub Copilot CLI, put this in the
+workspace's `.mcp.json` and start `copilot` from the shell that holds
+`TSKR_MCP_TOKEN`. [GitHub Copilot CLI configuration reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference#mcp-configjson)
 
 Use the absolute path to the checkout and your Tskr origin. The server accepts
 HTTPS origins and loopback HTTP for local testing.
@@ -67,6 +67,7 @@ HTTPS origins and loopback HTTP for local testing.
       "type": "stdio",
       "command": "pnpm",
       "args": ["--dir", "/absolute/path/to/tskr", "exec", "tsx", "scripts/tskr-mcp.ts"],
+      "tools": ["list_tasks", "add_task"],
       "env": {
         "TSKR_URL": "https://tskr.example.com",
         "TSKR_MCP_TOKEN": "${TSKR_MCP_TOKEN}"

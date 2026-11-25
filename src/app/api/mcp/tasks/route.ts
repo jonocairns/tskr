@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
+import { readBoundedJson } from "@/lib/http/readBoundedJson";
 import { prisma } from "@/lib/prisma";
 import { buildTasksHref, buildTodoTaskHref } from "@/lib/tasks/href";
 import { mcpAddTaskInput } from "@/lib/tasks/mcpInput";
@@ -12,6 +13,9 @@ import { config } from "@/server-config";
 
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 const linkToTskr = (path: string) => new URL(path, config.appUrl).href;
+const MAX_TASK_BODY_BYTES = 4_096;
+
+type AddTaskInput = z.infer<typeof mcpAddTaskInput>;
 
 const listTasks = (token: string) =>
 	prisma.$transaction(async (tx) => {
@@ -29,7 +33,7 @@ const listTasks = (token: string) =>
 			canAssignWithMcpCredential(scope, role)
 				? tx.householdMember.findMany({
 						where: { householdId },
-						select: { user: { select: { id: true, name: true } } },
+						select: { user: { select: { id: true, name: true, email: true } } },
 						orderBy: { joinedAt: "asc" },
 					})
 				: [],
@@ -49,20 +53,29 @@ const listTasks = (token: string) =>
 				href: linkToTskr(buildTodoTaskHref(householdId, id, assigneeId)),
 			})),
 			sharedTasks,
-			assignees: assignees.map(({ user }) => user),
+			assignees: assignees.map(({ user }) => ({ id: user.id, name: user.name ?? user.email ?? "Unknown" })),
 		};
 	});
 
-const addTask = (token: string, input: z.infer<typeof mcpAddTaskInput>) =>
+const authorizeAssignee = (
+	{ scope, membership }: Awaited<ReturnType<typeof getMcpTaskCredential>>,
+	input: AddTaskInput,
+) => {
+	const { userId, role } = membership;
+	const assigneeId = "sharedTaskId" in input && input.assigneeId !== undefined ? input.assigneeId : userId;
+	if (scope === "READ" || (assigneeId !== userId && !canAssignWithMcpCredential(scope, role))) {
+		throw new TRPCError({ code: "FORBIDDEN" });
+	}
+	return assigneeId;
+};
+
+const addTask = (token: string, input: AddTaskInput) =>
 	prisma.$transaction(async (tx) => {
-		// SQLite's write lock covers the database. Take it before resolving even the credential's household.
+		// Recheck the credential and permission under the lock so revocation can't race a task write.
 		await lockAssignedTask(tx, "", "");
-		const { scope, membership } = await getMcpTaskCredential(tx, token);
-		const { householdId, userId, role } = membership;
-		const assigneeId = "sharedTaskId" in input && input.assigneeId !== undefined ? input.assigneeId : userId;
-		if (scope === "READ" || (assigneeId !== userId && !canAssignWithMcpCredential(scope, role))) {
-			throw new TRPCError({ code: "FORBIDDEN" });
-		}
+		const credential = await getMcpTaskCredential(tx, token);
+		const { householdId, userId } = credential.membership;
+		const assigneeId = authorizeAssignee(credential, input);
 		const task =
 			"label" in input
 				? await createPersonalOneOff(tx, { householdId, userId, label: input.label })
@@ -87,6 +100,7 @@ const respond = async (req: Request, operation: (token: string) => Promise<unkno
 		} catch (error) {
 			if (!(error instanceof TRPCError)) return json({ error: "Task request failed" }, 500);
 			if (error.code === "FORBIDDEN") return json({ error: "Credential does not permit this operation" }, 403);
+			if (error.code === "PAYLOAD_TOO_LARGE") return json({ error: "Task request body too large" }, 413);
 			if (error.code === "BAD_REQUEST") return json({ error: "Invalid task or assignee" }, 400);
 			if (error.code !== "UNAUTHORIZED") return json({ error: "Task request failed" }, 500);
 		}
@@ -98,8 +112,13 @@ export const GET = (req: Request) => respond(req, listTasks);
 
 export const POST = (req: Request) =>
 	respond(req, async (token) => {
-		const body: unknown = await req.json().catch(() => null);
-		const input = mcpAddTaskInput.safeParse(body);
+		const credential = await getMcpTaskCredential(prisma, token);
+		if (credential.scope === "READ") throw new TRPCError({ code: "FORBIDDEN" });
+		const parsedBody = await readBoundedJson(req, MAX_TASK_BODY_BYTES);
+		if (parsedBody.status === 413) throw new TRPCError({ code: "PAYLOAD_TOO_LARGE" });
+		if (parsedBody.status !== 200) throw new TRPCError({ code: "BAD_REQUEST" });
+		const input = mcpAddTaskInput.safeParse(parsedBody.body);
 		if (!input.success) throw new TRPCError({ code: "BAD_REQUEST" });
+		authorizeAssignee(credential, input.data);
 		return addTask(token, input.data);
 	});

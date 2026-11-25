@@ -72,6 +72,13 @@ test("a local MCP client lists and creates browser tasks with the issuing member
 		bucket: "QUICK",
 	});
 	const prisma = getPrisma();
+	const unnamedMember = await prisma.user.create({
+		data: {
+			email: `unnamed-${householdId}@example.invalid`,
+			memberships: { create: { householdId, role: "DOER" } },
+		},
+		select: { id: true, email: true },
+	});
 	const memberContext = await browser.newContext({ baseURL: BASE_URL, storageState: AUTH_STATE.member });
 	const approver = await playwright.request.newContext({ baseURL: BASE_URL, storageState: AUTH_STATE.approver });
 	const clients: Client[] = [];
@@ -100,6 +107,14 @@ test("a local MCP client lists and creates browser tasks with the issuing member
 		const self = await connect(selfGrant.token);
 		const assignGrant = await issueCredential(approver, householdId, "ASSIGN");
 		const assign = await connect(assignGrant.token);
+		const oversizedAdd = (token: string) =>
+			anonymous.post("/api/mcp/tasks", {
+				headers: { Authorization: `Bearer ${token}` },
+				data: { label: "x".repeat(5_000) },
+			});
+		expect((await oversizedAdd(makeCredential().token)).status()).toBe(401);
+		expect((await oversizedAdd(readGrant.token)).status()).toBe(403);
+		expect((await oversizedAdd(selfGrant.token)).status()).toBe(413);
 		const credentials = await prisma.mcpTaskCredential.findMany({ where: { id: readGrant.id } });
 		expect(credentials.map((credential) => credential.tokenHash === readGrant.tokenHash)).toEqual([true]);
 		expect(
@@ -120,7 +135,10 @@ test("a local MCP client lists and creates browser tasks with the issuing member
 		expect(await listTasks(assign)).toMatchObject({
 			structuredContent: {
 				sharedTasks: [{ id: presetId, label: "Move the bins" }],
-				assignees: expect.arrayContaining([expect.objectContaining({ id: userIds.member })]),
+				assignees: expect.arrayContaining([
+					expect.objectContaining({ id: userIds.member }),
+					{ id: unnamedMember.id, name: unnamedMember.email },
+				]),
 			},
 		});
 
