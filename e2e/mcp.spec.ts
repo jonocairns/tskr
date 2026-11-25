@@ -134,6 +134,16 @@ test("a local MCP client lists and creates browser tasks with the issuing member
 		expect((await oversizedAdd(readGrant.token)).status()).toBe(403);
 		expect((await oversizedAdd(selfGrant.token)).status()).toBe(413);
 		expect(await oversizedStreamStatus(selfGrant.token)).toBe(413);
+		// Next's filesystem lookup considers decoded paths, but the App Router must still match the API route.
+		for (const path of ["/api/mcp/%74asks", "/api/%6Dcp/tasks", "/%61pi/mcp/tasks"]) {
+			const alias = await anonymous.post(path, {
+				headers: { Authorization: `Bearer ${selfGrant.token}` },
+				data: { label: "Percent-encoded route probe" },
+				maxRedirects: 0,
+			});
+			expect(alias.status(), path).toBe(404);
+			expect(alias.headers()["content-security-policy"], path).toContain("'nonce-");
+		}
 		const credentials = await prisma.mcpTaskCredential.findMany({ where: { id: readGrant.id } });
 		expect(credentials.map((credential) => credential.tokenHash === readGrant.tokenHash)).toEqual([true]);
 		expect(
