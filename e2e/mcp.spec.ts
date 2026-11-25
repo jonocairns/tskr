@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { request as httpRequest } from "node:http";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -48,6 +49,23 @@ const connectClient = async (token: string) => {
 const listTasks = (client: Client) => client.callTool({ name: "list_tasks", arguments: {} });
 const addTask = (client: Client, args: Record<string, unknown>) =>
 	client.callTool({ name: "add_task", arguments: args });
+
+const oversizedStreamStatus = (token: string) =>
+	new Promise<number | undefined>((resolve, reject) => {
+		const request = httpRequest(
+			new URL("/api/mcp/tasks", BASE_URL),
+			{ method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } },
+			(response) => {
+				response.resume();
+				resolve(response.statusCode);
+				request.destroy();
+			},
+		);
+		request.on("error", reject);
+		request.setTimeout(5_000, () => request.destroy(new Error("Server waited for the full request body")));
+		// Keep the body open. The route must reject this chunk before the client finishes uploading.
+		request.write(" ".repeat(4_097));
+	});
 
 test("a local MCP client lists and creates browser tasks with the issuing member's permissions", async ({
 	browser,
@@ -115,6 +133,7 @@ test("a local MCP client lists and creates browser tasks with the issuing member
 		expect((await oversizedAdd(makeCredential().token)).status()).toBe(401);
 		expect((await oversizedAdd(readGrant.token)).status()).toBe(403);
 		expect((await oversizedAdd(selfGrant.token)).status()).toBe(413);
+		expect(await oversizedStreamStatus(selfGrant.token)).toBe(413);
 		const credentials = await prisma.mcpTaskCredential.findMany({ where: { id: readGrant.id } });
 		expect(credentials.map((credential) => credential.tokenHash === readGrant.tokenHash)).toEqual([true]);
 		expect(
