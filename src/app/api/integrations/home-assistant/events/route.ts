@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { readBoundedJson } from "@/lib/http/readBoundedJson";
 import {
 	digestHomeAssistantCredential,
+	getAuthorizedHomeAssistantIntegration,
 	getHomeAssistantCredential,
 	ingestHomeAssistantEvent,
 } from "@/server/homeAssistant";
@@ -15,53 +17,32 @@ const eventSchema = z.strictObject({
 });
 const response = (body: object, status: number) =>
 	Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
-const invalidEvent = { ok: false, error: "Invalid event", status: 400 } as const;
-
-const readEvent = async (request: Request) => {
-	const reader = request.body?.getReader();
-	if (!reader) return invalidEvent;
-
-	const buffer = new Uint8Array(maxBodyBytes);
-	let size = 0;
-	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			if (size + value.byteLength > maxBodyBytes) {
-				await reader.cancel();
-				return { ok: false, error: "Event body too large", status: 413 } as const;
-			}
-			buffer.set(value, size);
-			size += value.byteLength;
-		}
-		const body: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, size)));
-		const event = eventSchema.safeParse(body);
-		return event.success ? ({ ok: true, eventId: event.data.eventId } as const) : invalidEvent;
-	} catch {
-		return invalidEvent;
-	} finally {
-		reader.releaseLock();
-	}
-};
+const rejectCredential = (outcome: "unauthorized" | "forbidden") =>
+	outcome === "forbidden"
+		? response({ error: "Approver access required" }, 403)
+		: response({ error: "Invalid or revoked credential" }, 401);
 
 export const POST = async (request: Request) => {
 	const credential = getHomeAssistantCredential(request.headers.get("authorization"));
-	if (!credential) return response({ error: "Invalid or revoked credential" }, 401);
-
-	const event = await readEvent(request);
-	if (!event.ok) return response({ error: event.error }, event.status);
+	if (!credential) return rejectCredential("unauthorized");
 
 	try {
-		const result = await ingestHomeAssistantEvent(digestHomeAssistantCredential(credential), event.eventId);
+		const digest = digestHomeAssistantCredential(credential);
+		const auth = await getAuthorizedHomeAssistantIntegration(digest);
+		if (auth.outcome !== "authorized") return rejectCredential(auth.outcome);
+		const body = await readBoundedJson(request, maxBodyBytes);
+		if (body.status === 413) return response({ error: "Event body too large" }, 413);
+		const event = eventSchema.safeParse(body.status === 200 ? body.body : null);
+		if (!event.success) return response({ error: "Invalid event" }, 400);
+		const result = await ingestHomeAssistantEvent(digest, event.data.eventId);
 		switch (result.outcome) {
 			case "created":
 				return response({ taskId: result.taskId, replayed: false }, 201);
 			case "replay":
 				return response({ taskId: result.taskId, replayed: true }, 200);
 			case "unauthorized":
-				return response({ error: "Invalid or revoked credential" }, 401);
 			case "forbidden":
-				return response({ error: "Approver access required" }, 403);
+				return rejectCredential(result.outcome);
 			case "unavailable":
 				return response({ error: "Configured task or assignee is unavailable" }, 409);
 		}

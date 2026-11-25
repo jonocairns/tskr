@@ -11,6 +11,8 @@ tskr_washer_url: "https://tskr.example.com/api/integrations/home-assistant/event
 tskr_washer_authorization: "Bearer YOUR_CREDENTIAL"
 ```
 
+Use Home Assistant Core 2026.11.3 or later, which leaves header values out of RESTful Command debug logs. On older releases that log header values, keep debug logging for `homeassistant.components.rest_command` off. [Home Assistant Core 2026.11.3](https://github.com/home-assistant/core/blob/2026.11.3/homeassistant/components/rest_command/services.py#L93-L110)
+
 Add the REST command to `configuration.yaml`. [Home Assistant RESTful Command](https://www.home-assistant.io/integrations/rest_command/)
 
 ```yaml

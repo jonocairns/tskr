@@ -24,5 +24,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-	matcher: ["/((?!api/health$|_next/static|_next/image|favicon.ico).*)"],
+	// Let the Home Assistant JSON handler enforce its body limit before Next buffers the request.
+	matcher: ["/((?!api/health$|api/integrations/home-assistant/events$|_next/static|_next/image|favicon.ico).*)"],
 };

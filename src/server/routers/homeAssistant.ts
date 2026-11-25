@@ -35,9 +35,9 @@ export const homeAssistantRouter = router({
 				where: { householdId, revokedAt: null },
 				select: {
 					id: true,
+					presetId: true,
 					assigneeMemberId: true,
 					createdByMemberId: true,
-					preset: { select: { id: true, label: true } },
 				},
 				orderBy: { createdAt: "desc" },
 			}),
@@ -54,19 +54,20 @@ export const homeAssistantRouter = router({
 		]);
 
 		const membersById = new Map(members.map((member) => [member.id, member]));
-		const activePresetIds = new Set(presets.map((preset) => preset.id));
+		const sharedLabels = new Map(presets.map(({ id, label }) => [id, label]));
 		const approvers = new Set(members.filter((member) => member.role !== "DOER").map((member) => member.id));
 		return {
 			presets,
 			members: members.map(({ id, user }) => ({ id, name: user.name ?? user.email })),
-			integrations: integrations.map(({ id, assigneeMemberId, createdByMemberId, preset }) => {
+			integrations: integrations.map(({ id, assigneeMemberId, createdByMemberId, presetId }) => {
 				const assignee = assigneeMemberId ? membersById.get(assigneeMemberId) : null;
+				const taskLabel = sharedLabels.get(presetId) ?? null;
 				return {
 					id,
-					taskLabel: preset.label,
+					taskLabel,
 					isOpen: assigneeMemberId === null,
 					assignee: assignee ? { name: assignee.user.name ?? assignee.user.email } : null,
-					unavailable: !activePresetIds.has(preset.id) || !approvers.has(createdByMemberId) || assignee === undefined,
+					unavailable: taskLabel === null || !approvers.has(createdByMemberId) || assignee === undefined,
 				};
 			}),
 		};

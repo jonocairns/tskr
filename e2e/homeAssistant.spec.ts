@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
 import { openTasks } from "./support/dashboard";
 import { createHousehold, createPreset, getPrisma } from "./support/db";
@@ -53,6 +53,9 @@ test("deduplicates a washer cycle, credits the completer, and revokes the creden
 	const integration = await db.homeAssistantIntegration.findFirstOrThrow({ where: { householdId } });
 	expect(integration.credentialDigest).toEqual(createHash("sha256").update(credential).digest("hex"));
 	expect((await request.post(eventEndpoint, { data: { eventId: "washer:1" } })).status()).toBe(401);
+	const unknownCredential = `tskr_ha_${randomBytes(32).toString("base64url")}`;
+	expect((await sendEvent(request, unknownCredential, "x".repeat(5_000))).status()).toBe(401);
+	expect((await sendEvent(request, credential, "x".repeat(5_000))).status()).toBe(413);
 
 	const memberPage = await browser.newPage({ baseURL: BASE_URL, storageState: AUTH_STATE.member });
 	await memberPage.goto(`/${householdId}/household`);
@@ -104,7 +107,11 @@ test("deduplicates a washer cycle, credits the completer, and revokes the creden
 	await memberPage.close();
 });
 
-test("checks the issuer, named assignee, and shared item again for incoming events", async ({ page, request }) => {
+test("checks current integration access and hides an item that becomes personal", async ({
+	page,
+	request,
+	browser,
+}) => {
 	const { householdId, userIds } = await createHousehold([
 		{ user: "approver", role: "APPROVER" },
 		{ user: "member", role: "DOER" },
@@ -115,6 +122,28 @@ test("checks the issuer, named assignee, and shared item again for incoming even
 	const db = getPrisma();
 	const issuer = { householdId_userId: { householdId, userId: userIds.approver } };
 	const assignee = { householdId_userId: { householdId, userId: userIds.member } };
+
+	const privateLabel = "Private dishwasher task";
+	await db.householdMember.update({ where: assignee, data: { role: "APPROVER" } });
+	await db.presetTask.update({ where: { id: presetId }, data: { isShared: false, label: privateLabel } });
+	const otherApprover = await browser.newPage({ baseURL: BASE_URL, storageState: AUTH_STATE.member });
+	try {
+		await otherApprover.goto(`/${householdId}/household`);
+		const card = otherApprover.getByRole("region", { name: "Home Assistant" });
+		await expect(card.getByText("Task unavailable", { exact: true })).toBeVisible();
+		await expect(card.getByText(privateLabel, { exact: true })).toHaveCount(0);
+		await expect(card.getByRole("button", { name: "Revoke" })).toBeVisible();
+		const listing = await otherApprover.request.get("/api/trpc/homeAssistant.list", {
+			params: { input: JSON.stringify({ json: { householdId } }) },
+		});
+		expect(listing.status()).toBe(200);
+		expect(await listing.text()).not.toContain(privateLabel);
+		expect((await sendEvent(request, credential, "dishwasher:1")).status()).toBe(409);
+	} finally {
+		await otherApprover.close();
+	}
+	await db.presetTask.update({ where: { id: presetId }, data: { isShared: true, label } });
+	await db.householdMember.update({ where: assignee, data: { role: "DOER" } });
 
 	const scopedAttempt = await sendEvent(request, credential, "dishwasher:1", {
 		householdId: "other",

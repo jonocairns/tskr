@@ -156,7 +156,9 @@ export const HomeAssistantCard = ({ householdId }: { householdId: string }) => {
 						{list.data.integrations.map((integration) => (
 							<li key={integration.id} className="flex items-center justify-between gap-3 py-3">
 								<div className="min-w-0">
-									<p className="wrap-break-word text-sm font-medium">{integration.taskLabel}</p>
+									<p className="wrap-break-word text-sm font-medium">
+										{integration.taskLabel ?? t("Task unavailable")}
+									</p>
 									<p className="text-sm text-muted-foreground">
 										{integration.isOpen
 											? t("Open")
@@ -164,7 +166,7 @@ export const HomeAssistantCard = ({ householdId }: { householdId: string }) => {
 												? (integration.assignee.name ?? t("Household member"))
 												: t("Assignee unavailable")}
 									</p>
-									{integration.unavailable ? (
+									{integration.unavailable && integration.taskLabel !== null ? (
 										<p className="text-sm text-muted-foreground">{t("Integration unavailable")}</p>
 									) : null}
 								</div>

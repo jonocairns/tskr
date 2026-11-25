@@ -25,31 +25,35 @@ export const getHomeAssistantCredential = (authorization: string | null) => {
 	}
 };
 
+export const getAuthorizedHomeAssistantIntegration = async (
+	credentialDigest: string,
+	db: Pick<typeof prisma, "homeAssistantIntegration" | "householdMember"> = prisma,
+) => {
+	const integration = await db.homeAssistantIntegration.findUnique({
+		where: { credentialDigest, revokedAt: null },
+		select: { id: true, householdId: true, presetId: true, createdByMemberId: true, assigneeMemberId: true },
+	});
+	if (!integration) return { outcome: "unauthorized" } as const;
+	const issuer = await db.householdMember.findFirst({
+		where: {
+			id: integration.createdByMemberId,
+			householdId: integration.householdId,
+			role: { in: ["DICTATOR", "APPROVER"] },
+		},
+		select: { userId: true },
+	});
+	if (!issuer) return { outcome: "forbidden" } as const;
+	return { outcome: "authorized", integration, issuerId: issuer.userId } as const;
+};
+
 export const ingestHomeAssistantEvent = async (credentialDigest: string, eventId: string) => {
 	const result = await prisma
 		.$transaction(async (tx) => {
-			// The credential determines the household. A no-match update acquires SQLite's write lock
-			// before configuration, membership, or receipt reads across all deliveries and revocations.
+			// Recheck the credential under SQLite's write lock before configuration and receipt reads.
 			await lockAssignedTask(tx, "", "");
-			const integration = await tx.homeAssistantIntegration.findUnique({
-				where: { credentialDigest },
-				select: {
-					id: true,
-					householdId: true,
-					presetId: true,
-					createdByMemberId: true,
-					assigneeMemberId: true,
-					revokedAt: true,
-				},
-			});
-			if (!integration || integration.revokedAt) return { outcome: "unauthorized" } as const;
-
-			const { id: integrationId, householdId, presetId, createdByMemberId, assigneeMemberId } = integration;
-			const issuer = await tx.householdMember.findFirst({
-				where: { id: createdByMemberId, householdId, role: { in: ["DICTATOR", "APPROVER"] } },
-				select: { userId: true },
-			});
-			if (!issuer) return { outcome: "forbidden" } as const;
+			const auth = await getAuthorizedHomeAssistantIntegration(credentialDigest, tx);
+			if (auth.outcome !== "authorized") return auth;
+			const { id: integrationId, householdId, presetId, assigneeMemberId } = auth.integration;
 
 			const receipt = await tx.homeAssistantTaskEvent.findUnique({
 				where: { integrationId_eventId: { integrationId, eventId } },
@@ -68,7 +72,7 @@ export const ingestHomeAssistantEvent = async (credentialDigest: string, eventId
 			const task = await createOneOffFromSharedPreset(tx, {
 				householdId,
 				presetId,
-				assignedById: issuer.userId,
+				assignedById: auth.issuerId,
 				assigneeId: assignee?.userId ?? null,
 			});
 			await tx.homeAssistantTaskEvent.create({ data: { integrationId, eventId, assignedTaskId: task.id } });
