@@ -19,7 +19,7 @@ type RouterOutputs = inferRouterOutputs<AppRouter>;
 
 type Details = RouterOutputs["assignedTasks"]["timingDetails"];
 type Preview = RouterOutputs["assignedTasks"]["previewTiming"];
-type Timing = NonNullable<Details["following"]>;
+type Timing = NonNullable<Details["occurrence"]>["timing"];
 type Formats = { dateFormat: DateFormat; timeFormat: TimeFormat };
 type Props = Formats & { householdId: string; id: string; label: string };
 
@@ -73,8 +73,10 @@ const TimingForm = ({
 	const canEdit = series || occurrence?.canEdit;
 	const pending = previewing || save.isPending || skip.isPending;
 	const local = initial?.local ?? emptyTiming;
-	const previewTiming = preview?.timing ?? initial?.timing;
-	const following = series ? preview?.following : details.following;
+	const previewTiming = preview ? preview.timing : initial?.timing;
+	const previewZone =
+		preview?.scope === "series" ? preview.timing?.timeZone : series ? details.series?.timing?.timeZone : undefined;
+	const following = series ? (preview ? preview.following : details.series?.following) : details.following;
 
 	const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
@@ -154,16 +156,19 @@ const TimingForm = ({
 				</label>
 			</fieldset>
 			<div aria-live="polite" className="space-y-2">
-				{previewTiming && Object.values(previewTiming).some(Boolean) ? (
+				{previewTiming &&
+				(previewTiming.availableAt || previewTiming.intendedAt || previewTiming.dueAt || previewTiming.expiresAt) ? (
 					<TimingPreview
-						{...{ dateFormat, timeFormat, timeZone: zone }}
+						{...{ dateFormat, timeFormat }}
+						timeZone={previewZone ?? zone}
 						timing={previewTiming}
 						label={series ? t("Next occurrence") : t("Task timing")}
 					/>
 				) : null}
 				{following ? (
 					<TimingPreview
-						{...{ dateFormat, timeFormat, timeZone: zone }}
+						{...{ dateFormat, timeFormat }}
+						timeZone={following.timeZone}
 						timing={following}
 						label={series ? t("Following occurrence") : t("Next occurrence")}
 					/>

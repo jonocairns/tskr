@@ -40,3 +40,21 @@ test("monthly timing clamps the opening and preserves its overnight offset", () 
 	});
 	expect(getTaskScheduleTiming(version, 2).availableAt).toEqual(new Date("2026-03-31T05:00:00Z"));
 });
+
+test("a fold across midnight does not rewind the latest canonical position", () => {
+	const version = {
+		firstPosition: 0,
+		anchorPosition: 0,
+		interval: 1440,
+		opensLocal: "2009-10-31T00:00",
+		atLocal: null,
+		dueLocal: null,
+		expiresLocal: null,
+		timeZone: "America/Goose_Bay",
+	};
+	expect(getTaskSchedulePosition(version, new Date("2009-11-01T02:59:59Z"))).toBe(0);
+	expect(getTaskScheduleTiming(version, 1).availableAt).toEqual(new Date("2009-11-01T03:00:00Z"));
+	for (const at of ["2009-11-01T03:00:00Z", "2009-11-01T03:01:00Z", "2009-11-01T04:00:00Z"]) {
+		expect(getTaskSchedulePosition(version, new Date(at))).toBe(1);
+	}
+});

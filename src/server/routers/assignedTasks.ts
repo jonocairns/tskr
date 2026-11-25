@@ -249,6 +249,14 @@ export const assignedTasksRouter = router({
 					cadenceTarget,
 					cadenceIntervalMinutes: input.cadenceIntervalMinutes ?? task.cadenceIntervalMinutes,
 					status,
+					...(!task.isRecurring &&
+						isRecurring && {
+							availableAt: null,
+							intendedAt: null,
+							dueAt: null,
+							expiresAt: null,
+							hasExplicitExpiry: false,
+						}),
 				},
 			});
 			return { assignedTask };
