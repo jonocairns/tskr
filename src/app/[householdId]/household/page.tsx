@@ -1,4 +1,5 @@
 import { DangerZone } from "@/components/household/DangerZone";
+import { HomeAssistantCard } from "@/components/household/HomeAssistantCard";
 import { InvitesCard } from "@/components/household/InvitesCard";
 import { JoinCard } from "@/components/household/JoinCard";
 import { MembersCard } from "@/components/household/MembersCard";
@@ -68,6 +69,8 @@ export default async function HouseholdPage({ params }: Props) {
 					</div>
 				</CardHeader>
 			</Card>
+
+			{membership.role !== "DOER" ? <HomeAssistantCard key={householdId} householdId={householdId} /> : null}
 
 			<InvitesCard householdId={householdId} canInvite={membership.role === "DICTATOR"} />
 

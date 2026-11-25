@@ -15,6 +15,7 @@ More screenshots: [Assignments](screenshots/assignments.png), [Household](screen
 - Combine household and member reward caps across calendar or rolling periods.
 - Keep an audit trail and leaderboard to stay aligned.
 - Organize by household with role-based access.
+- Add tasks automatically with the [Home Assistant integration](docs/home-assistant.md).
 
 ## Assignment cycles
 

@@ -117,6 +117,7 @@ model Household {
   presetTasks       PresetTask[]
   presetTaskOrders  PresetTaskOrder[]
   assignedTasks     AssignedTask[]
+  homeAssistantIntegrations HomeAssistantIntegration[]
   pointLogs         PointLog[]
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
@@ -366,6 +367,7 @@ model PresetTask {
   logs        PointLog[]
   orderEntries PresetTaskOrder[]
   assignedTasks AssignedTask[]
+  homeAssistantIntegrations HomeAssistantIntegration[]
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -409,10 +411,39 @@ model AssignedTask {
   cadenceIntervalMinutes Int
   isRecurring            Boolean            @default(false)
   logs                   PointLog[]
+  homeAssistantEvent     HomeAssistantTaskEvent?
 
   @@index([householdId])
   @@index([assignedToId])
   @@index([presetId])
   @@index([status])
   @@index([householdId, archivedAt, status])
+}
+
+model HomeAssistantIntegration {
+  id              String     @id @default(cuid())
+  householdId     String
+  household       Household  @relation(fields: [householdId], references: [id], onDelete: Cascade)
+  presetId        String
+  preset          PresetTask @relation(fields: [presetId], references: [id], onDelete: Cascade)
+  // Keep the original membership IDs even after removal. Only an explicitly Open integration has a null assignee.
+  createdByMemberId String
+  assigneeMemberId  String?
+  credentialDigest String @unique
+  createdAt        DateTime @default(now())
+  revokedAt        DateTime?
+  events           HomeAssistantTaskEvent[]
+
+  @@index([householdId, revokedAt])
+  @@index([presetId])
+}
+
+model HomeAssistantTaskEvent {
+  integrationId  String
+  integration    HomeAssistantIntegration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  eventId        String
+  assignedTaskId String @unique
+  assignedTask   AssignedTask @relation(fields: [assignedTaskId], references: [id], onDelete: Cascade)
+
+  @@id([integrationId, eventId])
 }
