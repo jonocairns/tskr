@@ -58,11 +58,15 @@ export const legacyWeekRedirectHref = (householdId: string, searchParams: TasksS
 
 export const REMINDED_TASKS_ANCHOR = "reminded-tasks";
 
-export const buildRemindedTasksHref = (householdId: string, userId: string, deliveryId: string) =>
-	`${buildTasksHref(householdId, { userId })}&reminder=${encodeURIComponent(deliveryId)}#${REMINDED_TASKS_ANCHOR}`;
+export const buildRemindedTasksHref = (householdId: string, userId: string, deliveryId: string, selection?: string) => {
+	const subset = selection === undefined ? "" : `&selection=${encodeURIComponent(selection)}`;
+	return `${buildTasksHref(householdId, { userId })}&reminder=${encodeURIComponent(deliveryId)}${subset}#${REMINDED_TASKS_ANCHOR}`;
+};
 
 // Only accept the local reminder destination as a sign-in return target.
 export const readReminderSignInHref = (value: string | null) => {
-	if (!value || !/^\/[\w-]+\/tasks\?userId=[\w-]+&reminder=[\w-]+#reminded-tasks$/.test(value)) return null;
+	if (!value || !/^\/[\w-]+\/tasks\?userId=[\w-]+&reminder=[\w-]+(?:&selection=[\w-]+)?#reminded-tasks$/.test(value)) {
+		return null;
+	}
 	return value;
 };

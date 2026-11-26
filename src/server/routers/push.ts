@@ -77,7 +77,7 @@ export const pushRouter = router({
 	getPublicKey: publicProcedure.query(() => {
 		const publicKey = config.vapidPublicKey;
 
-		if (!publicKey) {
+		if (!publicKey || !isPushConfigured()) {
 			throw new TRPCError({ code: "NOT_FOUND", message: "Missing VAPID public key" });
 		}
 

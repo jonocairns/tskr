@@ -1,3 +1,5 @@
+import { createECDH } from "node:crypto";
+import { request } from "node:https";
 import webPush, { type PushSubscription as WebPushSubscription } from "web-push";
 
 import { prisma } from "@/lib/prisma";
@@ -17,11 +19,23 @@ export type PushOutcome = "SENT" | "GONE" | "RETRY" | "FAILED" | "AMBIGUOUS";
 export type PushSender = (device: PushDevice, payload: PushPayload, ttl: number) => Promise<PushOutcome>;
 
 const { vapidPublicKey, vapidPrivateKey, vapidSubject } = config;
-const pushConfigured = Boolean(vapidPublicKey && vapidPrivateKey);
-
-if (pushConfigured) {
-	webPush.setVapidDetails(vapidSubject, vapidPublicKey as string, vapidPrivateKey as string);
-}
+const configurePush = () => {
+	if (!vapidPublicKey || !vapidPrivateKey) return false;
+	try {
+		const curve = createECDH("prime256v1");
+		curve.setPrivateKey(Buffer.from(vapidPrivateKey, "base64url"));
+		if (!curve.getPublicKey().equals(Buffer.from(vapidPublicKey, "base64url"))) {
+			throw new Error("Mismatched VAPID keys");
+		}
+		webPush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
+		return true;
+	} catch {
+		// Validation errors can contain the configured subject. Keep the warning free of config values.
+		console.warn("[push] Invalid VAPID configuration. Push is disabled.");
+		return false;
+	}
+};
+const pushConfigured = configurePush();
 
 const toWebPushSubscription = ({ endpoint, p256dh, auth }: PushDevice): WebPushSubscription => ({
 	endpoint,
@@ -30,20 +44,52 @@ const toWebPushSubscription = ({ endpoint, p256dh, auth }: PushDevice): WebPushS
 
 export const isPushConfigured = () => pushConfigured;
 
+const pushDeadlineMs = 10_000;
+
+const classifyPushResponse = (statusCode?: number) => {
+	if (statusCode && statusCode >= 200 && statusCode < 300) return "SENT";
+	if (statusCode === 404 || statusCode === 410) return "GONE";
+	// Only a complete provider rejection can be retried. Gateway and network failures can follow acceptance.
+	if (statusCode === 429 || statusCode === 503) return "RETRY";
+	if (statusCode && statusCode >= 400 && statusCode < 500 && statusCode !== 408) return "FAILED";
+	return "AMBIGUOUS";
+};
+
 export const sendSubscriptionPush: PushSender = async (device, payload, ttl) => {
+	if (!pushConfigured) return "FAILED";
 	try {
-		await webPush.sendNotification(toWebPushSubscription(device), JSON.stringify(payload), {
-			TTL: ttl,
-			timeout: 10_000,
+		const { endpoint, method, headers, body } = webPush.generateRequestDetails(
+			toWebPushSubscription(device),
+			JSON.stringify(payload),
+			{ TTL: ttl },
+		);
+		return await new Promise<PushOutcome>((resolve) => {
+			const finish = (outcome: PushOutcome) => {
+				clearTimeout(deadline);
+				resolve(outcome);
+			};
+			const interrupted = () => finish("AMBIGUOUS");
+			const req = request(endpoint, { method, headers }, (response) => {
+				response.on("aborted", interrupted);
+				response.on("error", interrupted);
+				response.on("close", interrupted);
+				response.on("end", () => finish(response.complete ? classifyPushResponse(response.statusCode) : "AMBIGUOUS"));
+				response.resume();
+			});
+			const deadline = setTimeout(() => {
+				interrupted();
+				req.destroy();
+			}, pushDeadlineMs);
+			req.on("error", interrupted);
+			req.on("close", interrupted);
+			try {
+				req.end(body);
+			} catch {
+				interrupted();
+				req.destroy();
+			}
 		});
-		return "SENT";
-	} catch (error) {
-		const statusCode = error instanceof webPush.WebPushError ? error.statusCode : undefined;
-		if (statusCode === 404 || statusCode === 410) return "GONE";
-		// These are explicit provider rejections. Timeouts, network errors and gateway failures
-		// can happen after acceptance, so scheduled deliveries cannot automatically replay them.
-		if (statusCode === 429 || statusCode === 503) return "RETRY";
-		if (statusCode && statusCode >= 400 && statusCode < 500 && statusCode !== 408) return "FAILED";
+	} catch {
 		return "AMBIGUOUS";
 	}
 };

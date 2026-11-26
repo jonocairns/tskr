@@ -20,7 +20,19 @@ type Database = Pick<typeof prisma, "$transaction" | "household" | "scheduledPus
 type Slot = { membershipId: string; scheduledAt: Date };
 type DueReminder = ScheduledPushItem & Slot & { label: string };
 
-const activeTaskWhere = { archivedAt: null, status: "ACTIVE", skippedAt: null, preset: { archivedAt: null } } as const;
+const unarchivedTaskWhere = { archivedAt: null, skippedAt: null, preset: { archivedAt: null } } as const;
+const activeTaskWhere = { ...unarchivedTaskWhere, status: "ACTIVE" } as const;
+
+const getReminderSelection = (originalTaskIds: string[] | undefined, items: ScheduledPushItem[]) => {
+	if (!originalTaskIds) return undefined;
+	// One bit per original task (ordered by ID) keeps grouped payloads small.
+	const selectedIds = new Set(items.map((item) => item.taskId));
+	const selection = Buffer.alloc(Math.ceil(originalTaskIds.length / 8));
+	for (const [index, id] of originalTaskIds.entries()) {
+		if (selectedIds.has(id)) selection[index >> 3] |= 1 << (index % 8);
+	}
+	return selection.toString("base64url");
+};
 
 const getDueReminders = async (tx: TransactionClient, householdId: string, now: Date, slot?: Slot) => {
 	const household = await tx.household.findUnique({
@@ -116,7 +128,12 @@ const runHouseholdReminders = async (db: Database, householdId: string, clock: (
 						claim.items.length === 1
 							? claim.items[0].label.slice(0, 160)
 							: t("{{count}} tasks are still to do.", { count: claim.items.length }),
-					url: buildRemindedTasksHref(householdId, claim.userId, claim.deliveryId),
+					url: buildRemindedTasksHref(
+						householdId,
+						claim.userId,
+						claim.deliveryId,
+						getReminderSelection(claim.originalTaskIds, claim.items),
+					),
 				},
 			};
 		});
@@ -138,6 +155,12 @@ export const runTaskReminderTick = async ({
 		where: {
 			OR: [
 				{ assignedTasks: { some: { ...activeTaskWhere, reminder: { mode: { not: "OFF" } } } } },
+				// Approval can complete the pre-conversion one-off while its calendar series stays live.
+				{
+					assignedTasks: {
+						some: { ...unarchivedTaskWhere, schedule: { isNot: null }, reminder: { mode: "DEADLINE" } },
+					},
+				},
 				{ members: { some: { scheduledPushDeliveries: { some: { kind: TASK_REMINDER_KIND, status: "RETRY" } } } } },
 			],
 		},

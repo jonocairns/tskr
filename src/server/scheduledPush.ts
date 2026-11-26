@@ -115,12 +115,17 @@ export const claimScheduledPush = async <Item extends ScheduledPushItem>(
 		}
 	}
 	if (!send) return null;
+	let originalTaskIds: string[] | undefined;
 	if (existing) {
-		// Before the first possible delivery, keep the deep link in sync with the retried payload.
-		if (!mayHaveSent(existing) && selected.length < existing.items.length) {
-			await tx.scheduledPushItem.deleteMany({
-				where: { deliveryId: delivery.id, logicalKey: { notIn: selected.map((item) => item.logicalKey) } },
-			});
+		if (selected.length < existing.items.length) {
+			if (mayHaveSent(existing)) {
+				// Already delivered links still need their full original item list.
+				originalTaskIds = existing.items.map((item) => item.taskId).sort();
+			} else {
+				await tx.scheduledPushItem.deleteMany({
+					where: { deliveryId: delivery.id, logicalKey: { notIn: selected.map((item) => item.logicalKey) } },
+				});
+			}
 		}
 		await tx.scheduledPushDevice.updateMany({
 			where: { deliveryId: delivery.id, status: "RETRY" },
@@ -141,6 +146,7 @@ export const claimScheduledPush = async <Item extends ScheduledPushItem>(
 		language: member.user.language,
 		items: selected,
 		devices,
+		originalTaskIds,
 		expiresAt: Math.min(...selected.map((item) => item.expiresAt.getTime())),
 	};
 };
@@ -165,6 +171,7 @@ export const sendClaimedScheduledPush = async (
 	);
 	const now = clock();
 	const retryAt = new Date(now.getTime() + retryDelayMs);
+	const canRetry = claim.items.some((item) => item.expiresAt > retryAt);
 	await db.$transaction(async (tx) => {
 		// A process that finishes after the abandonment cutoff cannot reopen that attempt.
 		const { count } = await tx.scheduledPushDelivery.updateMany({
@@ -174,8 +181,7 @@ export const sendClaimedScheduledPush = async (
 		if (!count) return;
 		for (const { device, outcome } of outcomes) {
 			if (outcome === "GONE") await tx.pushSubscription.deleteMany({ where: device });
-			const status =
-				outcome === "GONE" || (outcome === "RETRY" && retryAt.getTime() >= claim.expiresAt) ? "FAILED" : outcome;
+			const status = outcome === "GONE" || (outcome === "RETRY" && !canRetry) ? "FAILED" : outcome;
 			await tx.scheduledPushDevice.update({
 				where: { deliveryId_subscriptionId: { deliveryId: claim.deliveryId, subscriptionId: device.id } },
 				data: { status },

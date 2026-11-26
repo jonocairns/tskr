@@ -23,6 +23,7 @@ export const getTasksTodoPageData = async ({
 	now = new Date(),
 	timeZone,
 	reminderId,
+	reminderSelection,
 	db,
 }: {
 	householdId: string;
@@ -31,6 +32,7 @@ export const getTasksTodoPageData = async ({
 	now?: Date;
 	timeZone: string;
 	reminderId?: string | null;
+	reminderSelection?: string;
 	db?: Pick<typeof prisma, "assignedTask">;
 }) => {
 	const [tasks, reminder] = await Promise.all([
@@ -42,7 +44,7 @@ export const getTasksTodoPageData = async ({
 						kind: TASK_REMINDER_KIND,
 						membership: { householdId, userId: actingUserId },
 					},
-					select: { items: { select: { taskId: true, logicalKey: true } } },
+					select: { items: { orderBy: { taskId: "asc" }, select: { taskId: true, logicalKey: true } } },
 				})
 			: null,
 	]);
@@ -57,7 +59,11 @@ export const getTasksTodoPageData = async ({
 			now,
 			timeZone,
 		});
-	const remindedKeys = new Map(reminder?.items.map(({ taskId, logicalKey }) => [taskId, logicalKey]));
+	const selection = reminderSelection === undefined ? null : Buffer.from(reminderSelection, "base64url");
+	const remindedItems = reminder?.items.filter(
+		(_, index) => !selection || (selection[index >> 3] & (1 << (index % 8))) !== 0,
+	);
+	const remindedKeys = new Map(remindedItems?.map(({ taskId, logicalKey }) => [taskId, logicalKey]));
 	const remindedEntries = reminder
 		? getEntries(
 				tasks.filter((task) => {

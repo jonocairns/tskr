@@ -73,8 +73,19 @@ test("personal preferences and a grouped reminder lead to the exact completion c
 		},
 	});
 	const href = buildRemindedTasksHref(householdId, userIds.member, delivery.id);
-	await openTasks(page, householdId, href.split("?")[1]);
+	const recyclingBit = 1 << [bins.id, recycling.id].sort().indexOf(recycling.id);
+	const retryHref = buildRemindedTasksHref(
+		householdId,
+		userIds.member,
+		delivery.id,
+		Buffer.from([recyclingBit]).toString("base64url"),
+	);
 	const group = page.getByRole("region", { name: "Reminded tasks" });
+	await openTasks(page, householdId, retryHref.split("?")[1]);
+	await expect(group.getByRole("button", { name: "Complete Put out the recycling" })).toBeVisible();
+	await expect(group.getByRole("button", { name: "Complete Put out the bins" })).toHaveCount(0);
+
+	await openTasks(page, householdId, href.split("?")[1]);
 	await expect(group.getByRole("button", { name: "Complete Put out the bins" })).toBeVisible();
 	await expect(group.getByRole("button", { name: "Complete Put out the recycling" })).toBeVisible();
 	await expect(group.getByText("Wash the car")).toHaveCount(0);
@@ -92,7 +103,7 @@ test("personal preferences and a grouped reminder lead to the exact completion c
 	const approver = await browser.newContext({ storageState: AUTH_STATE.approver });
 	try {
 		const other = await approver.newPage();
-		await other.goto(href);
+		await other.goto(retryHref);
 		await expect(other.getByRole("region", { name: "Reminded tasks" })).toHaveCount(0);
 	} finally {
 		await approver.close();
@@ -101,9 +112,9 @@ test("personal preferences and a grouped reminder lead to the exact completion c
 	const anonymous = await browser.newContext({ storageState: { cookies: [], origins: [] } });
 	try {
 		const signIn = await anonymous.newPage();
-		await signIn.goto(href);
+		await signIn.goto(retryHref);
 		await expect(signIn.getByRole("button", { name: "Sign in with email" })).toBeVisible();
-		expect(new URL(signIn.url()).searchParams.get("reminderReturn")).toBe(href);
+		expect(new URL(signIn.url()).searchParams.get("reminderReturn")).toBe(retryHref);
 	} finally {
 		await anonymous.close();
 	}

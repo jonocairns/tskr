@@ -43,9 +43,10 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 	const resolvedSearchParams = searchParams ? await searchParams : {};
 	const reminderId = getSingleSearchParamValue(resolvedSearchParams.reminder);
 	const reminderUserId = getSingleSearchParamValue(resolvedSearchParams.userId);
+	const reminderSelection = getSingleSearchParamValue(resolvedSearchParams.selection) ?? undefined;
 	const reminderHref =
 		reminderId && reminderUserId
-			? readReminderSignInHref(buildRemindedTasksHref(householdId, reminderUserId, reminderId))
+			? readReminderSignInHref(buildRemindedTasksHref(householdId, reminderUserId, reminderId, reminderSelection))
 			: null;
 	const { session, userId, membership } = await getHouseholdContext(householdId, reminderHref);
 	const tab = resolveTasksTab(resolvedSearchParams, membership.role);
@@ -107,6 +108,7 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 						userId: selectedUserId,
 						timeZone: settings.timeZone,
 						reminderId,
+						reminderSelection,
 					}),
 					getTaskSuggestions(householdId),
 				])
