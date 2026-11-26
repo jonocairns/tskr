@@ -13,6 +13,7 @@ test("the performed time and completion repeat migrations preserve old task link
 	const migrations = "prisma/migrations";
 	const target = "20261125040000_task_performed_at";
 	const repeatTarget = "20261125051000_repeat_after_completion";
+	const savedDueTarget = "20261125051100_save_repeat_due_time";
 	const staged = join(directory, "migrations");
 	const config = join(directory, "prisma.config.ts");
 	const deploy = () =>
@@ -84,6 +85,13 @@ test("the performed time and completion repeat migrations preserve old task link
 		const after = await db.pointLog.findMany({ orderBy: { id: "asc" }, omit: { completionRepeatDueAt: true } });
 		expect(after).toEqual(before.map((log) => ({ ...log, performedAt: null })));
 		expect(after.map(getTaskPerformedAt)).toEqual([createdAt, createdAt]);
+		await db.$disconnect();
+		for (const name of readdirSync(migrations)) {
+			if (name > target && name < repeatTarget) {
+				cpSync(join(migrations, name), join(staged, name), { recursive: true });
+			}
+		}
+		deploy();
 		const legacyTask = await db.assignedTask.findUniqueOrThrow({
 			where: { id: "occurrence" },
 			omit: { repeatAfterCompletion: true, completionRepeatFromId: true },
@@ -91,14 +99,28 @@ test("the performed time and completion repeat migrations preserve old task link
 		await db.$disconnect();
 		cpSync(join(migrations, repeatTarget), join(staged, repeatTarget), { recursive: true });
 		deploy();
-		expect(await db.pointLog.findMany({ orderBy: { id: "asc" } })).toEqual(
-			after.map((log) => ({ ...log, completionRepeatDueAt: null })),
-		);
 		expect(await db.assignedTask.findUniqueOrThrow({ where: { id: "occurrence" } })).toEqual({
 			...legacyTask,
 			repeatAfterCompletion: false,
 			completionRepeatFromId: null,
 		});
+		const successor = await db.assignedTask.create({
+			data: {
+				householdId: "home",
+				presetId: "preset",
+				cadenceTarget: 1,
+				cadenceIntervalMinutes: 1440,
+				repeatAfterCompletion: true,
+				completionRepeatFromId: "occurrence",
+			},
+		});
+		await db.$disconnect();
+		cpSync(join(migrations, savedDueTarget), join(staged, savedDueTarget), { recursive: true });
+		deploy();
+		expect(await db.assignedTask.findUniqueOrThrow({ where: { id: successor.id } })).toEqual(successor);
+		expect(await db.pointLog.findMany({ orderBy: { id: "asc" } })).toEqual(
+			after.map((log) => ({ ...log, completionRepeatDueAt: null })),
+		);
 		expect(await db.$queryRaw`PRAGMA foreign_key_check`).toEqual([]);
 	} finally {
 		await db.$disconnect();
