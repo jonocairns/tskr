@@ -17,7 +17,11 @@ const STREAK_LIMIT_DAYS = 365;
 // Full household history is required for cadence eligibility and Manage progress.
 export const getHouseholdAssignedTasks = async (
 	householdId: string,
-	{ now = new Date(), manage = false, db }: { now?: Date; manage?: boolean; db?: Pick<typeof prisma, "assignedTask"> } = {},
+	{
+		now = new Date(),
+		manage = false,
+		db,
+	}: { now?: Date; manage?: boolean; db?: Pick<typeof prisma, "assignedTask"> } = {},
 ) => {
 	// Callers that read through a transaction refresh occurrences before opening their snapshot.
 	if (!db) await refreshHouseholdTaskOccurrences(householdId, now);

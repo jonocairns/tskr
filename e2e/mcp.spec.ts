@@ -208,10 +208,54 @@ test("a local MCP client lists and creates browser tasks with the issuing member
 				expect.objectContaining({ assigneeId: null, group: "open", label: "Move the bins", points: 6 }),
 			]),
 		});
+		const scheduledLabel = "Put the recycling out";
+		const { presetId: scheduledPreset } = await createPreset({
+			householdId,
+			createdById: userIds.approver,
+			label: scheduledLabel,
+			bucket: "QUICK",
+		});
+		const opensAt = new Date(Date.now() - 60 * 60 * 1_000);
+		const source = await prisma.assignedTask.create({
+			data: {
+				householdId,
+				presetId: scheduledPreset,
+				assignedById: userIds.approver,
+				assignedAt: opensAt,
+				cadenceEndsAt: opensAt,
+				cadenceTarget: 1,
+				cadenceIntervalMinutes: 1_440,
+			},
+		});
+		const schedule = await prisma.taskSchedule.create({
+			data: {
+				sourceId: source.id,
+				versions: {
+					create: {
+						firstPosition: 0,
+						anchorPosition: 0,
+						timeZone: "UTC",
+						interval: 1_440,
+						opensLocal: opensAt.toISOString().slice(0, 16),
+					},
+				},
+			},
+		});
+		const occurrenceKey = { occurrenceScheduleId: schedule.id, schedulePosition: 0 };
+		expect(await prisma.assignedTask.count({ where: occurrenceKey })).toBe(0);
+		const scheduledBoard = await listTasks(read);
+		const occurrence = await prisma.assignedTask.findFirstOrThrow({ where: occurrenceKey });
+		expect(scheduledBoard.structuredContent).toMatchObject({
+			tasks: expect.arrayContaining([
+				expect.objectContaining({ id: occurrence.id, label: scheduledLabel, group: "open", state: "available" }),
+			]),
+		});
+
 		const page = await memberContext.newPage();
 		await Promise.all([page.waitForRequest((req) => new URL(req.url()).pathname === "/api/stream"), page.goto(href)]);
 		const row = page.locator(`[id="task-${id}"]`);
 		await expect(row).toContainText("Fold the towels");
+		await expect(page.locator(`[id="task-${occurrence.id}"]`)).toContainText(scheduledLabel);
 		await row.getByRole("button", { name: "Complete Fold the towels" }).click();
 		await expect(row).toContainText("Awaiting approval");
 		expect(await listTasks(read)).toMatchObject({
