@@ -1,3 +1,4 @@
+import type { RecapFrequency } from "@prisma/client";
 import { getMinutesSinceStartOfDayInTimeZone } from "@/lib/timeZones";
 
 export const defaultNotificationPreferences = {
@@ -5,6 +6,11 @@ export const defaultNotificationPreferences = {
 	householdActivity: true,
 	quietFrom: null as string | null,
 	quietUntil: null as string | null,
+	recapFrequency: "OFF" as RecapFrequency,
+	recapTime: "20:00",
+	recapDay: 7,
+	recapFollowOpen: false,
+	recapTimeZone: null as string | null,
 };
 
 export const isDuringQuietHours = (

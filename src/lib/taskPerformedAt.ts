@@ -8,7 +8,7 @@ export type TaskLogTime = { createdAt: Date; performedAt?: Date | null };
 export const getTaskPerformedAt = (log: TaskLogTime) => log.performedAt ?? log.createdAt;
 
 // Use with a task-kind filter. Reward accounting continues to use createdAt directly.
-export const taskPerformedAtWhere = (range: { gte: Date; lt?: Date }): Prisma.PointLogWhereInput => ({
+export const taskPerformedAtWhere = (range: { gte: Date; lt?: Date; lte?: Date }): Prisma.PointLogWhereInput => ({
 	OR: [{ performedAt: range }, { performedAt: null, createdAt: range }],
 });
 

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { type FormEvent, useId } from "react";
+import { RecapPreferences } from "@/components/settings/RecapPreferences";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
@@ -17,7 +18,8 @@ export const NotificationPreferences = ({ householdId }: { householdId: string }
 	const utils = trpc.useUtils();
 	const query = trpc.push.preferences.useQuery({ householdId });
 	const save = trpc.push.updatePreferences.useMutation({
-		onSuccess: (value) => {
+		onSuccess: async (value) => {
+			await utils.push.preferences.cancel({ householdId });
 			utils.push.preferences.setData({ householdId }, value);
 			toast({ title: t("Notification preferences saved") });
 		},
@@ -62,6 +64,12 @@ export const NotificationPreferences = ({ householdId }: { householdId: string }
 							/>
 							{t("Household activity")}
 						</label>
+						<RecapPreferences
+							key={householdId}
+							settings={settings}
+							disabled={save.isPending}
+							save={(recap) => save.mutateAsync({ householdId, recap })}
+						/>
 						<form key={`${settings.quietFrom}/${settings.quietUntil}`} className="space-y-2" onSubmit={saveQuietHours}>
 							<fieldset className="space-y-2" disabled={save.isPending}>
 								<legend className="text-sm font-medium">{t("Quiet hours")}</legend>

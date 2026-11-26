@@ -6,7 +6,9 @@ import { getServerT } from "@/lib/i18nServer";
 import { defaultNotificationPreferences } from "@/lib/notificationPreferences";
 import { prisma } from "@/lib/prisma";
 import { broadcastPush, isPushConfigured } from "@/lib/push";
+import { recapPreferenceSchema } from "@/lib/taskRecaps";
 import { clockTimeSchema } from "@/lib/taskReminders";
+import { isValidTimeZone } from "@/lib/timeZones";
 import { lockAssignedTask } from "@/server/assignedTaskState";
 import { householdProcedure, protectedProcedure, publicProcedure, router } from "@/server/trpc";
 import { config } from "@/server-config";
@@ -35,17 +37,34 @@ const preferencesEditSchema = testPushSchema.extend({
 		.refine(({ from, until }) => from !== until)
 		.nullable()
 		.optional(),
+	recap: recapPreferenceSchema.refine(({ timeZone }) => timeZone == null || isValidTimeZone(timeZone)).optional(),
 });
+
+const preferenceSelect = {
+	taskReminders: true,
+	householdActivity: true,
+	quietFrom: true,
+	quietUntil: true,
+	recapFrequency: true,
+	recapTime: true,
+	recapDay: true,
+	recapFollowOpen: true,
+	recapTimeZone: true,
+} as const;
 
 export const pushRouter = router({
 	preferences: householdProcedure(testPushSchema).query(async ({ ctx }) => {
 		const member = await prisma.householdMember.findUniqueOrThrow({
 			where: { householdId_userId: { householdId: ctx.household.id, userId: ctx.session.user.id } },
-			select: { notificationPreference: true, household: { select: { timeZone: true } } },
+			select: {
+				notificationPreference: { select: preferenceSelect },
+				household: { select: { timeZone: true } },
+			},
 		});
-		const { taskReminders, householdActivity, quietFrom, quietUntil } =
-			member.notificationPreference ?? defaultNotificationPreferences;
-		return { taskReminders, householdActivity, quietFrom, quietUntil, timeZone: member.household.timeZone };
+		return {
+			...(member.notificationPreference ?? defaultNotificationPreferences),
+			timeZone: member.household.timeZone,
+		};
 	}),
 
 	updatePreferences: householdProcedure(preferencesEditSchema).mutation(async ({ ctx, input }) =>
@@ -54,13 +73,30 @@ export const pushRouter = router({
 			await lockAssignedTask(tx, "", householdId);
 			const member = await tx.householdMember.findUnique({
 				where: { householdId_userId: { householdId, userId: ctx.session.user.id } },
-				select: { id: true, household: { select: { timeZone: true } } },
+				select: {
+					id: true,
+					notificationPreference: { select: preferenceSelect },
+					household: { select: { timeZone: true } },
+				},
 			});
 			if (!member) throw new TRPCError({ code: "FORBIDDEN", message: "You are not a member of this household" });
-			const { taskReminders, householdActivity, quietHours } = input;
+			const { taskReminders, householdActivity, quietHours, recap } = input;
+			const current = member.notificationPreference ?? defaultNotificationPreferences;
+			const scheduleChanged =
+				recap &&
+				((recap.frequency !== undefined && recap.frequency !== current.recapFrequency) ||
+					(recap.time !== undefined && recap.time !== current.recapTime) ||
+					(recap.day !== undefined && recap.day !== current.recapDay) ||
+					(recap.timeZone !== undefined && recap.timeZone !== current.recapTimeZone));
 			const update = {
 				taskReminders,
 				householdActivity,
+				recapFrequency: recap?.frequency,
+				recapTime: recap?.time,
+				recapDay: recap?.day,
+				recapFollowOpen: recap?.followOpen,
+				recapTimeZone: recap?.timeZone,
+				recapScheduleUpdatedAt: scheduleChanged ? new Date() : undefined,
 				...(quietHours === undefined
 					? {}
 					: { quietFrom: quietHours?.from ?? null, quietUntil: quietHours?.until ?? null }),
@@ -69,6 +105,7 @@ export const pushRouter = router({
 				where: { membershipId: member.id },
 				create: { ...update, membershipId: member.id },
 				update,
+				select: { membershipId: true, ...preferenceSelect },
 			});
 			return { ...result, timeZone: member.household.timeZone };
 		}),

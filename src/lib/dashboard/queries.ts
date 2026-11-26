@@ -53,6 +53,7 @@ export const getHouseholdAssignedTasks = async (
 					versions: manage ? { orderBy: { firstPosition: "desc" }, take: 1, select: { rotation: true } } : false,
 				},
 			},
+			reminder: { select: { mode: true } },
 			preset: { select: { id: true, label: true, bucket: true, showInQuickLog: true, createdById: true } },
 			logs: {
 				where: {
