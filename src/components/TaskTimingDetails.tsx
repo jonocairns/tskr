@@ -96,11 +96,14 @@ const TimingForm = ({
 	const save = trpc.assignedTasks.saveTiming.useMutation({ onSuccess: onSaved, onError: failed });
 	const skip = trpc.assignedTasks.skipOccurrence.useMutation({ onSuccess: onSaved, onError: failed });
 	const canEditTiming = series || occurrence?.canEdit;
-	const canEdit = canEditTiming || flexible || occurrence?.canSetReminder;
+	const canReassign = scope === "occurrence" && occurrence?.assignment?.canReassign;
+	const canEditReminder = series || flexible || occurrence?.canSetReminder;
 	const validRotation = !series || !rotation || rotation.length >= 2;
 	const rotationChanged = series && JSON.stringify(rotation) !== JSON.stringify(initialRotation);
 	const reassigned = scope === "occurrence" && override?.memberId !== initialOverride?.memberId;
 	const pending = previewing || save.isPending || skip.isPending;
+	const canSubmit =
+		!pending && validRotation && (canEditTiming || (canReassign && reassigned) || (canEditReminder && reminderChanged));
 	const local = initial?.local ?? emptyTiming;
 	const previewTiming = preview ? preview.timing : initial?.timing;
 	const previewZone =
@@ -109,10 +112,14 @@ const TimingForm = ({
 			: (preview?.timeZone ?? zone);
 	const following = series ? (preview ? preview.following : details.series?.following) : details.following;
 	const reminder = series ? details.seriesReminder : (occurrence?.reminderInput ?? { mode: "OFF" as const });
+	const hasSeriesAssignee = rotation
+		? details.assignmentMembers.some((member) => rotation.includes(member.id))
+		: details.members.some((member) => member.userId === details.defaultAssigneeId);
+	const hasOccurrenceAssignee = reassigned && override ? override.memberId !== null : Boolean(occurrence?.assignedToId);
 
 	const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
-		if (pending || !canEdit || !validRotation) return;
+		if (!canSubmit) return;
 		const form = new FormData(event.currentTarget);
 		const field = (name: keyof TaskTimingInput) => String(form.get(name) ?? "") || null;
 		const interval = TASK_SCHEDULE_INTERVALS.find((value) => value === Number(form.get("interval")));
@@ -172,26 +179,30 @@ const TimingForm = ({
 					{t("The current target counts until the next cycle begins {{when}}.", { when: when(details.cadenceEndsAt) })}
 				</p>
 			) : null}
-			<fieldset className="grid gap-2" disabled={pending || !canEdit}>
-				{series ? (
-					<SeriesAssigneeField
-						members={details.assignmentMembers}
-						defaultAssigneeId={details.defaultAssigneeId}
-						rotation={rotation}
-						onChange={(value) => {
-							setRotation(value);
-							setPreview(null);
-						}}
-					/>
-				) : !flexible && occurrence?.assignment?.canReassign ? (
-					<OccurrenceAssigneeField
-						members={details.assignmentMembers}
-						assigneeId={occurrence.assignment.assigneeId}
-						initialOverride={initialOverride}
-						value={override}
-						onChange={setOverride}
-					/>
-				) : null}
+			{series || canReassign ? (
+				<fieldset disabled={pending}>
+					{series ? (
+						<SeriesAssigneeField
+							members={details.assignmentMembers}
+							defaultAssigneeId={details.defaultAssigneeId}
+							rotation={rotation}
+							onChange={(value) => {
+								setRotation(value);
+								setPreview(null);
+							}}
+						/>
+					) : occurrence?.assignment ? (
+						<OccurrenceAssigneeField
+							members={details.assignmentMembers}
+							assigneeId={occurrence.assignment.assigneeId}
+							initialOverride={initialOverride}
+							value={override}
+							onChange={setOverride}
+						/>
+					) : null}
+				</fieldset>
+			) : null}
+			<fieldset className="grid gap-2" disabled={pending || (!canEditTiming && !canEditReminder)}>
 				{series ? (
 					<label className="grid gap-1 text-sm">
 						{t("Repeats")}
@@ -233,14 +244,17 @@ const TimingForm = ({
 						</label>
 					</>
 				) : null}
-				<TaskReminderFields
-					initial={reminder}
-					scope={scope}
-					members={details.members}
-					isOpenTask={!(series ? details.seriesAssigneeId : occurrence?.assignedToId)}
-					canInherit={scope === "occurrence" && details.isScheduled}
-					onChange={() => setReminderChanged(true)}
-				/>
+				{canEditReminder ? (
+					<TaskReminderFields
+						initial={reminder}
+						scope={scope}
+						members={details.members}
+						isOpenTask={!(series ? hasSeriesAssignee : hasOccurrenceAssignee)}
+						requireRecipient={reminderChanged}
+						canInherit={scope === "occurrence" && details.isScheduled}
+						onChange={() => setReminderChanged(true)}
+					/>
+				) : null}
 			</fieldset>
 			<div aria-live="polite" className="space-y-2">
 				{previewTiming &&
@@ -270,30 +284,22 @@ const TimingForm = ({
 					</p>
 				) : null}
 			</div>
-			{canEdit ? (
+			{!canEditTiming && !flexible ? (
+				<p className="text-sm text-muted-foreground">{t("Timing is locked after a completion is recorded.")}</p>
+			) : null}
+			{canEditTiming || canReassign || canEditReminder ? (
 				<div className="flex flex-wrap gap-2">
-					<Button
-						type="submit"
-						value="save"
-						size="sm"
-						disabled={pending || !validRotation || (!canEditTiming && !reminderChanged && !reassigned)}
-					>
+					<Button type="submit" value="save" size="sm" disabled={!canSubmit}>
 						{rotationChanged || reassigned
 							? t("Save changes")
 							: flexible || !canEditTiming
-							? t("Save reminder")
-							: reminderChanged
-								? t("Save task details")
-								: t("Save timing")}
+								? t("Save reminder")
+								: reminderChanged
+									? t("Save task details")
+									: t("Save timing")}
 					</Button>
-					<Button
-						type="submit"
-						value="preview"
-						size="sm"
-						variant="outline"
-						disabled={pending || !validRotation || (!canEditTiming && !reminderChanged && !reassigned)}
-					>
-						{flexible || !canEditTiming ? t("Preview reminder") : t("Preview timing")}
+					<Button type="submit" value="preview" size="sm" variant="outline" disabled={!canSubmit}>
+						{flexible || (!canEditTiming && !reassigned) ? t("Preview reminder") : t("Preview timing")}
 					</Button>
 					{details.isScheduled && !series && canEditTiming && !confirmSkip ? (
 						<Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setConfirmSkip(true)}>
@@ -301,9 +307,7 @@ const TimingForm = ({
 						</Button>
 					) : null}
 				</div>
-			) : (
-				<p className="text-sm text-muted-foreground">{t("Timing is locked after a completion is recorded.")}</p>
-			)}
+			) : null}
 			{confirmSkip ? (
 				<div className="space-y-2 rounded-md border p-2">
 					<p className="text-sm">{t("Skip this occurrence?")}</p>

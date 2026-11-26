@@ -2117,11 +2117,11 @@ test("a confirmed retry links only the remaining due tasks and a moved reminder 
 	});
 });
 
-const setupRotation = async (order = ["doer", "approver", "outsider"]) => {
+const setupRotation = async (order = ["doer", "approver", "outsider"], defaultAssigneeId: string | null = null) => {
 	await prisma.householdMember.create({ data: { householdId, userId: "outsider" } });
 	const members = await prisma.householdMember.findMany({ where: { householdId } });
 	const memberIds = new Map(members.map((member) => [member.userId, member.id]));
-	const source = await makeTask({ isRecurring: false, assignedToId: null });
+	const source = await makeTask({ isRecurring: false, assignedToId: defaultAssigneeId });
 	const series = {
 		householdId,
 		id: source.id,
@@ -2240,6 +2240,122 @@ test("rotation resolves a departed occurrence override even when completing from
 	});
 });
 
+test("returning to a departed fixed assignee saves Open for the new turns", async () => {
+	await withTaskClock("2026-11-23T21:00:00Z", async () => {
+		const { series, memberIds, occurrence } = await setupRotation(["doer", "approver"], "doer");
+		const source = await prisma.assignedTask.findUniqueOrThrow({ where: { id: series.id } });
+		const earlierWork = await makeLog(source, { createdAt: new Date("2026-11-22T05:00:00Z") });
+		const first = await occurrence(0);
+		jest.setSystemTime(new Date("2026-11-24T05:00:00Z"));
+		const { entry } = await complete.complete({ householdId, id: first.id });
+		await approval.updateStatus({ id: entry.id, action: "approve" });
+		const fulfilled = await occurrence(0);
+		await prisma.householdMember.delete({ where: { id: memberIds.get("doer") } });
+
+		const details = await manage.timingDetails(series);
+		expect(details.assignmentMembers.map(({ userId }) => userId)).not.toContain("doer");
+		expect(details.series?.position).toBe(1);
+		const second = await occurrence(1);
+		expect(second.assignedToId).toBe("approver");
+		await manage.saveTiming({
+			...series,
+			position: 1,
+			timing: details.series?.local ?? emptyTiming,
+			rotationMemberIds: null,
+		});
+		expect((await manage.timingDetails(series)).defaultAssigneeId).toBeNull();
+		expect(await prisma.taskOccurrenceAssigneeSnapshot.findUnique({ where: { logId: earlierWork.id } })).toMatchObject({
+			assignedToId: "doer",
+		});
+		expect(await occurrence(0)).toEqual(fulfilled);
+		expect(await occurrence(1)).toEqual({ ...second, assignedToId: null });
+
+		for (const [date, position] of [
+			["2026-12-01T05:00:00Z", 1],
+			["2026-12-22T05:00:00Z", 4],
+		] as const) {
+			jest.setSystemTime(new Date(date));
+			const board = (await getDashboardData("approver", householdId)).assignedTasks;
+			const turn = await occurrence(position);
+			// Reminder delivery uses this same persisted recipient after refreshing occurrences.
+			expect(turn.assignedToId).toBeNull();
+			expect(board).toMatchObject([{ id: turn.id, group: "open", assigneeId: null }]);
+		}
+		expect(await occurrence(0)).toEqual(fulfilled);
+	});
+});
+
+test("an approver can reassign a reopened occurrence without editing timing or prior log provenance", async () => {
+	await withTaskClock("2026-11-23T21:00:00Z", async () => {
+		const { series, memberIds, occurrence } = await setupRotation();
+		const first = await occurrence(0);
+		const second = await occurrence(1);
+		const detailsInput = { householdId, id: first.id };
+		const edit = {
+			...detailsInput,
+			scope: "occurrence" as const,
+			timing: series.timing,
+			occurrenceAssignee: { memberId: memberIds.get("outsider") ?? "" },
+		};
+		jest.setSystemTime(new Date("2026-11-24T05:00:00Z"));
+		const { entry } = await complete.complete(detailsInput);
+		expect(entry.status).toBe("PENDING");
+		expect((await manage.timingDetails(detailsInput)).occurrence).toMatchObject({
+			canEdit: false,
+			assignment: { canReassign: false },
+		});
+		await expect(manage.previewTiming(edit)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		await expect(manage.saveTiming(edit)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(await occurrence(0)).toEqual(first);
+
+		await approval.updateStatus({ id: entry.id, action: "reject" });
+		expect((await manage.timingDetails(series)).occurrence).toMatchObject({
+			id: first.id,
+			canEdit: false,
+			assignment: { canReassign: true, assigneeId: "doer" },
+		});
+		const retime = { ...edit, timing: { ...edit.timing, by: "2026-11-25T08:00" } };
+		await expect(manage.previewTiming(retime)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		await expect(manage.saveTiming(retime)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		await expect(manage.skipOccurrence(detailsInput)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		await expect(complete.saveTiming(edit)).rejects.toMatchObject({ code: "FORBIDDEN" });
+		expect(await manage.previewTiming(edit)).toMatchObject({
+			timing: { availableAt: first.availableAt, dueAt: first.dueAt, expiresAt: first.expiresAt },
+		});
+		expect(await occurrence(0)).toEqual(first);
+		await manage.saveTiming(edit);
+		expect(await occurrence(0)).toEqual({
+			...first,
+			assignedToId: "outsider",
+			occurrenceAssigneeOverride: edit.occurrenceAssignee,
+		});
+		expect(await occurrence(1)).toEqual(second);
+		expect((await getDashboardData("approver", householdId)).assignedTasks).toMatchObject([
+			{ id: first.id, group: "others", assigneeId: "outsider" },
+		]);
+		await ownLogs.updateStatus({ id: entry.id, action: "resubmit" });
+		const done = await getWeekViewData({
+			householdId,
+			userId: "all",
+			timeZone: "Pacific/Auckland",
+			dateFormat: "DMY",
+			timeFormat: "H24",
+			range: {
+				start: new Date("2026-11-24T00:00:00Z"),
+				end: new Date("2026-11-25T00:00:00Z"),
+				labelKey: "calendarWeek",
+			},
+		});
+		expect(done.timeline).toMatchObject([{ id: entry.id, assignedTaskId: first.id, assignedTo: { id: "doer" } }]);
+		await approval.updateStatus({ id: entry.id, action: "reject" });
+		jest.setSystemTime(new Date("2026-12-01T05:00:00Z"));
+		expect((await manage.timingDetails(detailsInput)).occurrence?.assignment?.canReassign).toBe(false);
+		await expect(manage.saveTiming({ ...edit, occurrenceAssignee: null })).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+		});
+	});
+});
+
 test("a fixed calendar series can change its default without replacing an occurrence's Open override", async () => {
 	await withTaskClock("2026-11-23T21:00:00Z", async () => {
 		const source = await makeTask({ isRecurring: false, assignedToId: "doer" });
@@ -2265,6 +2381,75 @@ test("a fixed calendar series can change its default without replacing an occurr
 			{ id: first.id, assignedToId: null },
 			{ id: second.id, assignedToId: "approver" },
 		]);
+	});
+});
+
+test("fixed turns and the series default stay Open after an observed departure and rejoin", async () => {
+	await withTaskClock("2026-11-23T20:00:00Z", async () => {
+		const source = await makeTask({ isRecurring: false });
+		await manage.saveTiming({
+			householdId,
+			id: source.id,
+			scope: "series",
+			interval: 10080,
+			timing: { ...emptyTiming, show: "2026-11-24T18:00" },
+		});
+		await prisma.householdMember.delete({ where: { householdId_userId: { householdId, userId: "doer" } } });
+		await refreshHouseholdTaskOccurrences(householdId, new Date());
+		await prisma.householdMember.create({ data: { householdId, userId: "doer" } });
+		jest.setSystemTime(new Date("2026-12-15T06:00:00Z"));
+		await refreshHouseholdTaskOccurrences(householdId, new Date());
+		const fresh = await prisma.assignedTask.findUniqueOrThrow({ where: { id: source.id } });
+		const turns = await prisma.assignedTask.findMany({
+			where: { occurrenceSchedule: { sourceId: source.id } },
+			orderBy: { schedulePosition: "asc" },
+		});
+		expect(fresh.assignedToId).toBeNull();
+		expect(turns).toEqual(
+			expect.arrayContaining([expect.objectContaining({ schedulePosition: 3, assignedToId: null })]),
+		);
+		expect(turns.every((turn) => turn.assignedToId === null)).toBe(true);
+	});
+});
+
+test("rotation reminder previews follow each turn and delivery reads the reassigned occurrence", async () => {
+	await withTaskClock("2026-11-23T20:00:00Z", async () => {
+		const recipient = await reminderSetup();
+		const { series, memberIds, occurrence } = await setupRotation(["approver", "doer"]);
+		const edit = {
+			...series,
+			position: 0,
+			reminder: { mode: "DEADLINE" as const, minutes: 660 },
+		};
+		expect(await manage.previewTiming(edit)).toMatchObject({
+			timing: { reminder: { at: new Date(reminderDue), recipient: { name: "Alex" } } },
+			following: { reminder: { recipient: { name: "Sam" } } },
+		});
+		const swapped = { ...edit, rotationMemberIds: [...series.rotationMemberIds].reverse() };
+		expect(await manage.previewTiming(swapped)).toMatchObject({
+			timing: { reminder: { recipient: { name: "Sam" } } },
+			following: { reminder: { recipient: { name: "Alex" } } },
+		});
+		await manage.saveTiming(edit);
+		const first = await occurrence(0);
+		const override = {
+			householdId,
+			id: first.id,
+			scope: "occurrence" as const,
+			timing: series.timing,
+			occurrenceAssignee: { memberId: memberIds.get("doer") ?? "" },
+		};
+		expect(await manage.previewTiming(override)).toMatchObject({
+			timing: { reminder: { at: new Date(reminderDue), recipient: { name: "Sam" } } },
+		});
+		await manage.saveTiming(override);
+		jest.setSystemTime(new Date(reminderDue));
+		const sender = fakePush();
+		await runTaskReminderTick({ sender });
+		expect(sender).toHaveBeenCalledTimes(1);
+		const delivery = await prisma.scheduledPushDelivery.findFirstOrThrow({ include: { items: true } });
+		expect(delivery.membershipId).toBe(recipient.id);
+		expect(delivery.items.map(({ taskId }) => taskId)).toEqual([first.id]);
 	});
 });
 

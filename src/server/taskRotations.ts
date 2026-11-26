@@ -34,8 +34,12 @@ export const getTaskAssignmentMembers = (db: Pick<TransactionClient, "householdM
 
 type Members = Awaited<ReturnType<typeof getTaskAssignmentMembers>>;
 
-export const getApproverAssignmentMembers = async (tx: TransactionClient, householdId: string, userId: string) => {
-	const members = await getTaskAssignmentMembers(tx, householdId);
+export const getApproverAssignmentMembers = async (
+	db: Pick<TransactionClient, "householdMember">,
+	householdId: string,
+	userId: string,
+) => {
+	const members = await getTaskAssignmentMembers(db, householdId);
 	if (!members.some((member) => member.userId === userId && member.role !== "DOER")) {
 		throw new TRPCError({ code: "FORBIDDEN", message: "Only approvers can change scheduled assignments." });
 	}
@@ -63,7 +67,7 @@ export const updateTaskOccurrenceAssignee = async (
 			data: logs.map(({ id }) => ({ logId: id, assignedToId: row.assignedToId })),
 		});
 	}
-	await tx.assignedTask.update({ where: { id: row.id }, data: { assignedToId } });
+	return tx.assignedTask.update({ where: { id: row.id }, data: { assignedToId } });
 };
 
 export const resolveTaskOccurrenceAssignee = ({
@@ -87,7 +91,7 @@ export const resolveTaskOccurrenceAssignee = ({
 	}
 	const rotation = readTaskRotation(version);
 	if (!rotation) {
-		return override && !members.some((member) => member.userId === defaultAssigneeId) ? null : defaultAssigneeId;
+		return members.some((member) => member.userId === defaultAssigneeId) ? defaultAssigneeId : null;
 	}
 	const { memberIds, anchorPosition } = rotation;
 	const start = (position - anchorPosition) % memberIds.length;

@@ -28,7 +28,6 @@ import {
 import { lockAssignedTask } from "@/server/assignedTaskState";
 import {
 	getReminderInput,
-	getReminderMembers,
 	getReminderPreview,
 	resolveReminderInput,
 	writeTaskReminder,
@@ -82,13 +81,18 @@ const replaceableOccurrenceWhere = {
 
 type AssignmentMembers = Awaited<ReturnType<typeof getTaskAssignmentMembers>>;
 
+const qualifyingOccurrenceLogWhere = {
+	revertedAt: null,
+	status: { in: ["PENDING", "APPROVED"] },
+} satisfies Prisma.PointLogWhereInput;
+
 const liveOccurrenceWhere = (at: Date) =>
 	({
 		status: "ACTIVE",
 		archivedAt: null,
 		skippedAt: null,
 		expiresAt: { gt: at },
-		logs: { none: { revertedAt: null, status: { in: ["PENDING", "APPROVED"] } } },
+		logs: { none: qualifyingOccurrenceLogWhere },
 	}) satisfies Prisma.AssignedTaskWhereInput;
 
 const refreshScheduleAssignees = async (
@@ -103,8 +107,6 @@ const refreshScheduleAssignees = async (
 			...liveOccurrenceWhere(at),
 			occurrenceScheduleId: schedule.id,
 			schedulePosition: { gte: fromPosition },
-			occurrenceAssigneeOverride:
-				fromPosition === undefined && !schedule.versions.some(readTaskRotation) ? { not: Prisma.DbNull } : undefined,
 		},
 		select: { id: true, assignedToId: true, schedulePosition: true, occurrenceAssigneeOverride: true },
 	});
@@ -112,13 +114,14 @@ const refreshScheduleAssignees = async (
 		if (row.schedulePosition == null) continue;
 		const version = getVersion(schedule.versions, row.schedulePosition);
 		const override = readOccurrenceAssigneeOverride(row);
-		if (!version || (!override && !readTaskRotation(version) && fromPosition === undefined)) continue;
+		if (!version) continue;
 		const assignedToId = resolveTaskOccurrenceAssignee({
 			position: row.schedulePosition,
 			version,
 			override,
 			members,
-			defaultAssigneeId: schedule.source.assignedToId,
+			// A fixed turn keeps its own assignee if the series default changed for later turns.
+			defaultAssigneeId: override || fromPosition !== undefined ? schedule.source.assignedToId : row.assignedToId,
 		});
 		if (assignedToId !== row.assignedToId) {
 			await updateTaskOccurrenceAssignee(tx, row, assignedToId);
@@ -133,14 +136,14 @@ export const refreshTaskOccurrenceAssignee = async (tx: TransactionClient, task:
 	const schedule = await tx.taskSchedule.findUnique({ where: { id: occurrenceScheduleId }, include: scheduleInclude });
 	const version = schedule && getVersion(schedule.versions, schedulePosition);
 	const override = readOccurrenceAssigneeOverride(task);
-	if (!schedule || !version || (!override && !readTaskRotation(version))) return null;
+	if (!schedule || !version) return null;
 	const members = await getTaskAssignmentMembers(tx, task.householdId);
 	const assignedToId = resolveTaskOccurrenceAssignee({
 		position: schedulePosition,
 		version,
 		override,
 		members,
-		defaultAssigneeId: schedule.source.assignedToId,
+		defaultAssigneeId: override ? schedule.source.assignedToId : task.assignedToId,
 	});
 	if (assignedToId === task.assignedToId) return null;
 	await updateTaskOccurrenceAssignee(tx, task, assignedToId);
@@ -158,15 +161,13 @@ export const materializeTaskOccurrence = async (
 	const key = { occurrenceScheduleId: schedule.id, schedulePosition: position };
 	const existing = await tx.assignedTask.findUnique({ where: { occurrenceScheduleId_schedulePosition: key } });
 	if (existing) return existing;
-	const assignedToId = readTaskRotation(version)
-		? resolveTaskOccurrenceAssignee({
-				position,
-				version,
-				override: null,
-				members: members ?? (await getTaskAssignmentMembers(tx, schedule.source.householdId)),
-				defaultAssigneeId: schedule.source.assignedToId,
-			})
-		: schedule.source.assignedToId;
+	const assignedToId = resolveTaskOccurrenceAssignee({
+		position,
+		version,
+		override: null,
+		members: members ?? (await getTaskAssignmentMembers(tx, schedule.source.householdId)),
+		defaultAssigneeId: schedule.source.assignedToId,
+	});
 	return tx.assignedTask.create({
 		data: {
 			...key,
@@ -199,7 +200,11 @@ export const materializeHouseholdTaskOccurrences = async (
 	});
 	if (schedules.length === 0) return;
 	const members = await getTaskAssignmentMembers(tx, householdId);
-	for (const schedule of schedules) {
+	for (const saved of schedules) {
+		const { source } = saved;
+		const retiredDefault = source.assignedToId && !members.some((member) => member.userId === source.assignedToId);
+		if (retiredDefault) await updateTaskOccurrenceAssignee(tx, source, null);
+		const schedule = retiredDefault ? { ...saved, source: { ...source, assignedToId: null } } : saved;
 		// Also refresh moves whose timing puts them outside the canonical positions materialized below.
 		await refreshScheduleAssignees(tx, schedule, assigneeAt, members);
 		for (const [index, version] of schedule.versions.entries()) {
@@ -278,10 +283,15 @@ const buildTemplate = (timing: TaskTimingInput, interval: number, position: numb
 	} satisfies TaskScheduleTemplate;
 };
 
+const occurrenceHistoryInclude = {
+	_count: { select: { logs: true } },
+	logs: { where: qualifyingOccurrenceLogWhere, select: { id: true }, take: 1 },
+} as const;
+
 const timingDetailsInclude = {
 	reminder: true,
 	household: { select: { timeZone: true } },
-	_count: { select: { logs: true } },
+	...occurrenceHistoryInclude,
 	schedule: { include: scheduleInclude },
 	occurrenceSchedule: { include: scheduleInclude },
 } as const;
@@ -315,6 +325,19 @@ const getTimingContext = async (
 type TimingContext = Awaited<ReturnType<typeof getTimingContext>>;
 type TimingScope = "occurrence" | "series" | "flexible";
 
+const canReassignOccurrence = (
+	task: Pick<TimingContext["task"], "occurrenceScheduleId" | "status" | "skippedAt" | "expiresAt" | "logs">,
+	now: Date,
+) =>
+	Boolean(
+		task.occurrenceScheduleId &&
+			task.status === "ACTIVE" &&
+			!task.skippedAt &&
+			task.expiresAt &&
+			task.expiresAt > now &&
+			!task.logs.length,
+	);
+
 const getNextSeriesPosition = <Version extends TaskScheduleTemplate>(versions: Version[], now: Date) => {
 	for (const [index, version] of versions.entries()) {
 		const position = Math.max(version.firstPosition, getTaskSchedulePosition(version, now) + 1);
@@ -331,15 +354,11 @@ const getEditableOccurrence = async (
 	if (context.task.occurrenceScheduleId || !context.schedule) return context.task;
 	return db.assignedTask.findFirst({
 		where: {
+			...liveOccurrenceWhere(now),
 			occurrenceScheduleId: context.schedule.id,
-			archivedAt: null,
-			skippedAt: null,
-			status: "ACTIVE",
-			expiresAt: { gt: now },
-			logs: { none: {} },
 		},
 		orderBy: [{ availableAt: "asc" }, { schedulePosition: "asc" }],
-		include: { reminder: true, _count: { select: { logs: true } } },
+		include: { reminder: true, ...occurrenceHistoryInclude },
 	});
 };
 
@@ -370,12 +389,23 @@ const sameOccurrenceTiming = (task: AssignedTask, timing: ResolvedTaskTiming) =>
 		(field) => task[field]?.getTime() === timing[field]?.getTime(),
 	);
 
+type PreviewVersion = TaskScheduleTemplate & Pick<TaskScheduleVersion, "rotation">;
+
 const getSeriesPreview = async (
 	db: Pick<TransactionClient, "assignedTask">,
 	schedule: Schedule | null,
 	now: Date,
-	template: TaskScheduleTemplate | null = null,
-	newSeriesAssignee: string | null = null,
+	{
+		members,
+		defaultAssigneeId,
+		template = null,
+		rotationChanged = false,
+	}: {
+		members: AssignmentMembers;
+		defaultAssigneeId: string | null;
+		template?: PreviewVersion | null;
+		rotationChanged?: boolean;
+	},
 ) => {
 	const current = schedule?.versions ?? [];
 	const versions = template
@@ -399,6 +429,17 @@ const getSeriesPreview = async (
 				},
 			})
 		: [];
+	const resolveAssignee = (version: PreviewVersion, position: number, row?: (typeof rows)[number]) => {
+		const override = row ? readOccurrenceAssigneeOverride(row) : null;
+		const usesNewDefault = rotationChanged && template && position >= template.firstPosition;
+		return resolveTaskOccurrenceAssignee({
+			position,
+			version,
+			override,
+			members,
+			defaultAssigneeId: row && !override && !usesNewDefault ? row.assignedToId : defaultAssigneeId,
+		});
+	};
 	const kept = new Set<number>();
 	const replaced = new Map<number, (typeof rows)[number]>();
 	const candidates: (ResolvedTaskTiming & {
@@ -443,7 +484,13 @@ const getSeriesPreview = async (
 			getAssignedTaskEligibility({ task: row, logs: row.logs, now: row.availableAt, timeZone: version.timeZone })
 				.isActive
 		) {
-			addCandidate(getOccurrenceTiming(row), position, version.timeZone, row.assignedToId, row.reminder);
+			addCandidate(
+				getOccurrenceTiming(row),
+				position,
+				version.timeZone,
+				resolveAssignee(version, position, row),
+				row.reminder,
+			);
 		}
 	}
 	// Preview unseen positions and proposed edits without materializing or modifying any rows.
@@ -458,9 +505,7 @@ const getSeriesPreview = async (
 					getSeriesTiming(versions, version, position),
 					position,
 					version.timeZone,
-					replaced.has(position)
-						? (replaced.get(position)?.assignedToId ?? null)
-						: (schedule?.source.assignedToId ?? newSeriesAssignee),
+					resolveAssignee(version, position, replaced.get(position)),
 					replaced.get(position)?.reminder ?? null,
 				)
 			) {
@@ -483,7 +528,7 @@ const withOccurrenceReminder = (
 	candidate: Awaited<ReturnType<typeof getSeriesPreview>>["timing"] | null,
 	rule: TaskReminder | Omit<TaskReminder, "taskId"> | null,
 	now: Date,
-	members: Awaited<ReturnType<typeof getReminderMembers>>,
+	members: AssignmentMembers,
 ) => {
 	if (!candidate) return null;
 	const { reminderOverride, assignedToId, ...timing } = candidate;
@@ -514,13 +559,14 @@ export const readTaskTimingDetails = async ({
 	const context = await getTimingContext(prisma, householdId, id, actor);
 	const { task, schedule, timeZone } = context;
 	const next = schedule ? getNextSeriesPosition(schedule.versions, now) : null;
-	const [occurrence, members, assignmentMembers] = await Promise.all([
+	const [occurrence, members] = await Promise.all([
 		getEditableOccurrence(prisma, context, now),
-		getReminderMembers(prisma, householdId),
-		actor.canManage ? getTaskAssignmentMembers(prisma, householdId) : [],
+		getTaskAssignmentMembers(prisma, householdId),
 	]);
 	const seriesReminder = getSeriesReminder(schedule);
-	const candidates = schedule ? await getSeriesPreview(prisma, schedule, now) : null;
+	const candidates = schedule
+		? await getSeriesPreview(prisma, schedule, now, { members, defaultAssigneeId: schedule.source.assignedToId })
+		: null;
 	const timing = withOccurrenceReminder(candidates?.timing ?? null, seriesReminder, now, members);
 	const following = withOccurrenceReminder(candidates?.following ?? null, seriesReminder, now, members);
 	const occurrenceZone =
@@ -529,15 +575,14 @@ export const readTaskTimingDetails = async ({
 			: ((schedule && getVersion(schedule.versions, occurrence.schedulePosition)?.timeZone) ?? timeZone);
 	return {
 		timeZone,
-		members,
+		members: members.map(({ id, userId, user }) => ({ id, userId, user })),
 		canManage: actor.canManage,
 		isFlexible: task.isRecurring && !schedule,
-		seriesAssigneeId: schedule ? schedule.source.assignedToId : task.assignedToId,
 		seriesReminder: getReminderInput(seriesReminder, timeZone, false),
 		cadenceIntervalMinutes: task.cadenceIntervalMinutes,
 		isScheduled: Boolean(schedule),
 		canCreateSeries: actor.canManage && !schedule,
-		assignmentMembers: assignmentMembers.map(({ id, userId, user }) => ({ id, userId, user })),
+		assignmentMembers: actor.canManage ? members.map(({ id, userId, user }) => ({ id, userId, user })) : [],
 		defaultAssigneeId: (schedule?.source ?? task).assignedToId,
 		cadenceEndsAt:
 			task.isRecurring && !schedule
@@ -571,7 +616,7 @@ export const readTaskTimingDetails = async ({
 							? {
 									assigneeId: occurrence.assignedToId,
 									override: readOccurrenceAssigneeOverride(occurrence),
-									canReassign: Boolean(occurrence.expiresAt && occurrence.expiresAt > now),
+									canReassign: canReassignOccurrence(occurrence, now),
 								}
 							: null,
 				}
@@ -628,11 +673,13 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 		const position = task.schedulePosition ?? 0;
 		const version = schedule && getVersion(schedule.versions, position);
 		const zone = version?.timeZone ?? timeZone;
-		const unchanged = sameLocalTiming(edit.timing, getLocalInputs(task, zone));
-		if ((!context.canEditTiming || task._count.logs) && (!edit.reminder || !unchanged)) {
+		const unchangedTiming = sameLocalTiming(edit.timing, getLocalInputs(task, zone));
+		const changesDetailsOnly =
+			unchangedTiming && (edit.reminder !== undefined || edit.occurrenceAssignee !== undefined);
+		if ((!context.canEditTiming || task._count.logs) && !changesDetailsOnly) {
 			throw badTiming("This task cannot be rescheduled.");
 		}
-		if (unchanged) {
+		if (unchangedTiming) {
 			return { scope: edit.scope, timing: getOccurrenceTiming(task), timeZone: zone };
 		}
 		if (!schedule) {
@@ -716,6 +763,41 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 
 type TimingRequest = { householdId: string; id: string; actor: Actor; edit: TimingEdit };
 
+const planSeriesAssignment = (
+	{ actor, schedule, task }: TimingContext,
+	template: TaskScheduleTemplate | null,
+	memberIds: TimingEdit["rotationMemberIds"],
+	members: AssignmentMembers,
+	now: Date,
+) => {
+	const next = schedule ? getNextSeriesPosition(schedule.versions, now) : null;
+	const originalRotation = next && readTaskRotation(next.version);
+	const rotationChanged =
+		memberIds !== undefined && JSON.stringify(memberIds) !== JSON.stringify(originalRotation?.memberIds ?? null);
+	if (rotationChanged) {
+		if (!members.some((member) => member.userId === actor.userId && member.role !== "DOER")) {
+			throw new TRPCError({ code: "FORBIDDEN", message: "Only approvers can change scheduled assignments." });
+		}
+		if (memberIds) assertTaskAssignmentMembers(members, memberIds);
+	}
+	const rotation =
+		rotationChanged && memberIds !== undefined
+			? memberIds && { memberIds, anchorPosition: next?.position ?? 0 }
+			: originalRotation;
+	let proposed = template;
+	if (!proposed && rotationChanged && next) {
+		const { scheduleId: _, ...currentVersion } = next.version;
+		proposed = { ...currentVersion, firstPosition: next.position };
+	}
+	const defaultAssigneeId = (schedule?.source ?? task).assignedToId;
+	return {
+		members,
+		rotationChanged,
+		defaultAssigneeId,
+		template: proposed ? { ...proposed, rotation } : null,
+	};
+};
+
 const getTimingEditPreview = async (
 	db: Pick<TransactionClient, "assignedTask" | "householdMember">,
 	context: TimingContext,
@@ -724,9 +806,20 @@ const getTimingEditPreview = async (
 ) => {
 	const { task, schedule } = context;
 	const plan = planTimingEdit(context, edit, now);
-	const members = await getReminderMembers(db, task.householdId);
+	const members = await getTaskAssignmentMembers(db, task.householdId);
 	const seriesReminder = getSeriesReminder(schedule);
-	const assignee = plan.scope === "series" && schedule ? schedule.source.assignedToId : task.assignedToId;
+	const reassignedToId = await resolveOccurrenceReassignment(db, context, edit.occurrenceAssignee, now);
+	const series =
+		plan.scope === "series" ? planSeriesAssignment(context, plan.template, edit.rotationMemberIds, members, now) : null;
+	const { timing, following } = series
+		? await getSeriesPreview(db, schedule, now, series)
+		: { timing: null, following: null };
+	const assignee =
+		plan.scope === "series"
+			? (timing?.assignedToId ?? following?.assignedToId ?? null)
+			: reassignedToId !== undefined
+				? reassignedToId
+				: task.assignedToId;
 	const { effective, write } = resolveReminderInput({
 		input: edit.reminder,
 		existing: plan.scope === "series" ? seriesReminder : task.reminder,
@@ -737,10 +830,6 @@ const getTimingEditPreview = async (
 		assignedToId: assignee,
 		canInherit: Boolean(task.occurrenceScheduleId) && plan.scope === "occurrence",
 	});
-	const { timing, following } =
-		plan.scope === "series"
-			? await getSeriesPreview(db, schedule, now, plan.template, assignee)
-			: { timing: null, following: null };
 	const result =
 		plan.scope === "series"
 			? {
@@ -750,14 +839,46 @@ const getTimingEditPreview = async (
 			: {
 					timing: {
 						...plan.timing,
-						reminder: getReminderPreview(effective, { ...task, ...plan.timing }, now, plan.timeZone, members),
+						reminder: getReminderPreview(
+							effective,
+							{ ...task, ...plan.timing, assignedToId: assignee },
+							now,
+							plan.timeZone,
+							members,
+						),
 					},
 					following: null,
 				};
 	if (edit.reminder?.mode === "DEADLINE" && !(result.timing?.dueAt || result.following?.dueAt)) {
 		throw badTiming("Add a deadline before setting a reminder before it.");
 	}
-	return { plan, result: { scope: plan.scope, timeZone: plan.timeZone, ...result }, write };
+	return { plan, result: { scope: plan.scope, timeZone: plan.timeZone, ...result }, write, reassignedToId, series };
+};
+
+const resolveOccurrenceReassignment = async (
+	db: Pick<TransactionClient, "householdMember">,
+	{ task, schedule, actor }: TimingContext,
+	override: TimingEdit["occurrenceAssignee"],
+	now: Date,
+) => {
+	if (override === undefined) return undefined;
+	if (!actor.canManage) {
+		throw new TRPCError({ code: "FORBIDDEN", message: "Only approvers can reassign an occurrence." });
+	}
+	const position = task.schedulePosition;
+	const version = schedule && position != null ? getVersion(schedule.versions, position) : null;
+	if (!schedule || !version || position == null || !canReassignOccurrence(task, now)) {
+		throw badTiming("This occurrence cannot be reassigned.");
+	}
+	const members = await getApproverAssignmentMembers(db, task.householdId, actor.userId);
+	if (override?.memberId) assertTaskAssignmentMembers(members, [override.memberId]);
+	return resolveTaskOccurrenceAssignee({
+		position,
+		version,
+		override,
+		members,
+		defaultAssigneeId: schedule.source.assignedToId,
+	});
 };
 
 export const previewTaskTiming = async ({ householdId, id, actor, edit }: TimingRequest) => {
@@ -772,7 +893,7 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 		const now = new Date();
 		const context = await getTimingContext(tx, householdId, id, actor);
 		const { task, schedule, timeZone } = context;
-		const { plan, result, write } = await getTimingEditPreview(tx, context, edit, now);
+		const { plan, result, write, reassignedToId, series } = await getTimingEditPreview(tx, context, edit, now);
 		const reminderTaskId = plan.scope === "series" && schedule ? schedule.source.id : task.id;
 		if (plan.scope === "flexible") {
 			await writeTaskReminder(tx, reminderTaskId, write);
@@ -781,37 +902,15 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 		if (plan.scope === "occurrence") {
 			const changesTiming = !sameOccurrenceTiming(task, plan.timing);
 			const reassignment = edit.occurrenceAssignee;
-			let assignmentData:
-				| Pick<Prisma.AssignedTaskUncheckedUpdateInput, "occurrenceAssigneeOverride" | "assignedToId">
-				| undefined;
-			if (reassignment !== undefined) {
-				if (!actor.canManage) {
-					throw new TRPCError({ code: "FORBIDDEN", message: "Only approvers can reassign an occurrence." });
-				}
-				const position = task.schedulePosition;
-				const version = schedule && position != null ? getVersion(schedule.versions, position) : null;
-				if (!schedule || !version || position == null || !task.expiresAt || task.expiresAt <= now) {
-					throw badTiming("This occurrence cannot be reassigned.");
-				}
-				const members = await getApproverAssignmentMembers(tx, householdId, actor.userId);
-				if (reassignment?.memberId) assertTaskAssignmentMembers(members, [reassignment.memberId]);
-				assignmentData = {
-					occurrenceAssigneeOverride: reassignment ?? Prisma.DbNull,
-					assignedToId: resolveTaskOccurrenceAssignee({
-						position,
-						version,
-						override: reassignment,
-						members,
-						defaultAssigneeId: schedule.source.assignedToId,
-					}),
-				};
+			if (reassignedToId !== undefined && reassignedToId !== task.assignedToId) {
+				await updateTaskOccurrenceAssignee(tx, task, reassignedToId);
 			}
-			if (changesTiming || assignmentData) {
+			if (changesTiming || reassignment !== undefined) {
 				await tx.assignedTask.update({
 					where: { id },
 					data: {
 						...(changesTiming && { ...plan.timing, occurrenceOverridden: Boolean(schedule) }),
-						...assignmentData,
+						...(reassignment !== undefined && { occurrenceAssigneeOverride: reassignment ?? Prisma.DbNull }),
 					},
 				});
 			}
@@ -819,30 +918,20 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 			return result;
 		}
 		await writeTaskReminder(tx, reminderTaskId, write);
-		const next = schedule ? getNextSeriesPosition(schedule.versions, now) : null;
-		const originalRotation = next && readTaskRotation(next.version);
-		const memberIds = edit.rotationMemberIds;
-		const rotationChanged =
-			memberIds !== undefined && JSON.stringify(memberIds) !== JSON.stringify(originalRotation?.memberIds ?? null);
-		if (!plan.template && !rotationChanged) return result;
-		const members = rotationChanged ? await getApproverAssignmentMembers(tx, householdId, actor.userId) : null;
-		if (members && memberIds) assertTaskAssignmentMembers(members, memberIds);
-		const rotation = rotationChanged
-			? memberIds && { memberIds, anchorPosition: next?.position ?? 0 }
-			: originalRotation;
+		if (!series?.template) return result;
+		const { template, rotationChanged, members } = series;
+		const { rotation, ...timingFields } = template;
+		const versionData = { ...timingFields, rotation: rotation ?? Prisma.DbNull };
 
-		if (!schedule && plan.template) {
+		if (!schedule) {
 			const cadenceEndsAt = task.isRecurring
 				? getAssignedTaskPeriodBounds(now, task.cadenceIntervalMinutes, timeZone).periodEnd
 				: now;
 			await tx.assignedTask.update({ where: { id }, data: { cadenceEndsAt } });
 			await tx.taskSchedule.create({
-				data: { sourceId: id, versions: { create: { ...plan.template, rotation: rotation ?? Prisma.DbNull } } },
+				data: { sourceId: id, versions: { create: versionData } },
 			});
-		} else if (schedule && next) {
-			const { scheduleId: _, ...currentVersion } = next.version;
-			const template = plan.template ?? { ...currentVersion, firstPosition: next.position };
-			const versionData = { ...template, rotation: rotation ?? Prisma.DbNull };
+		} else {
 			await tx.taskScheduleVersion.deleteMany({
 				where: { scheduleId: schedule.id, firstPosition: { gt: template.firstPosition } },
 			});
@@ -851,14 +940,23 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 				create: { ...versionData, scheduleId: schedule.id },
 				update: versionData,
 			});
+			// Choosing fixed renders Open when the old default has left. Persist that choice on the source too.
+			const source =
+				rotationChanged &&
+				!rotation &&
+				schedule.source.assignedToId &&
+				!members.some((member) => member.userId === schedule.source.assignedToId)
+					? await updateTaskOccurrenceAssignee(tx, schedule.source, null)
+					: schedule.source;
 			const revisedSchedule = {
 				...schedule,
+				source,
 				versions: [...schedule.versions.filter((existing) => existing.firstPosition < version.firstPosition), version],
 			};
 			if (plan.template) {
 				await reviseScheduleTiming(tx, revisedSchedule, version, now);
 			}
-			if (members) await refreshScheduleAssignees(tx, revisedSchedule, now, members, version.firstPosition);
+			if (rotationChanged) await refreshScheduleAssignees(tx, revisedSchedule, now, members, version.firstPosition);
 		}
 		await materializeHouseholdTaskOccurrences(tx, { householdId, presetId: task.presetId, at: now });
 		return result;

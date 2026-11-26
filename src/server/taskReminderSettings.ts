@@ -9,14 +9,7 @@ import { resolveTaskLocal, toTaskLocal } from "@/lib/taskTiming";
 
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
-export const getReminderMembers = (db: Pick<TransactionClient, "householdMember">, householdId: string) =>
-	db.householdMember.findMany({
-		where: { householdId },
-		select: { id: true, userId: true, user: { select: { name: true, email: true } } },
-		orderBy: { joinedAt: "asc" },
-	});
-
-type Members = Awaited<ReturnType<typeof getReminderMembers>>;
+type Members = { id: string; userId: string; user: { name: string | null; email: string | null } }[];
 type Rule = Omit<TaskReminder, "taskId">;
 
 export const getReminderRecipient = <Member extends { id: string; userId: string }>(
