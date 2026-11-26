@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { type FormEvent, useId } from "react";
+import { RecapPreferences } from "@/components/settings/RecapPreferences";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
@@ -62,6 +63,18 @@ export const NotificationPreferences = ({ householdId }: { householdId: string }
 							/>
 							{t("Household activity")}
 						</label>
+						<RecapPreferences
+							key={JSON.stringify([
+								settings.recapFrequency,
+								settings.recapTime,
+								settings.recapDay,
+								settings.recapFollowOpen,
+								settings.recapTimeZone,
+							])}
+							settings={settings}
+							disabled={save.isPending}
+							save={(recap) => save.mutate({ householdId, recap })}
+						/>
 						<form key={`${settings.quietFrom}/${settings.quietUntil}`} className="space-y-2" onSubmit={saveQuietHours}>
 							<fieldset className="space-y-2" disabled={save.isPending}>
 								<legend className="text-sm font-medium">{t("Quiet hours")}</legend>

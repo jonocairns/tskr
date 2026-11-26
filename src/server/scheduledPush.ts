@@ -8,7 +8,7 @@ import { type PushPayload, type PushSender, pushDeviceSelect, sendSubscriptionPu
 type Database = Pick<typeof prisma, "$transaction" | "scheduledPushDelivery">;
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
-type Slot = { householdId: string; membershipId: string; kind: string; scheduledAt: Date };
+type Slot = { householdId: string; membershipId: string; kind: string; scheduledAt: Date; periodKey?: string };
 export type ScheduledPushItem = { logicalKey: string; taskId: string; expiresAt: Date };
 
 const possiblySent = new Set<ScheduledPushStatus>(["SENDING", "SENT", "AMBIGUOUS"]);
@@ -47,14 +47,24 @@ export const claimScheduledPush = async <Item extends ScheduledPushItem>(
 		isEnabled: (preferences: typeof defaultNotificationPreferences) => boolean;
 	},
 ) => {
-	const { membershipId, householdId, kind, scheduledAt } = slot;
+	const { membershipId, householdId, kind, scheduledAt, periodKey } = slot;
 	const groupKey = { membershipId, kind, scheduledAt };
 	const existing = await tx.scheduledPushDelivery.findUnique({
-		where: { membershipId_kind_scheduledAt: groupKey },
+		where: periodKey
+			? { membershipId_kind_periodKey: { membershipId, kind, periodKey } }
+			: { membershipId_kind_scheduledAt: groupKey },
 		include: { items: true, devices: true },
 	});
 	if (existing && (existing.status !== "RETRY" || (existing.retryAt && existing.retryAt > now))) return null;
 	if (scheduledAt > now) return null;
+	// A time-zone or frequency edit can resolve another calendar period to the same instant.
+	if (periodKey && +scheduledAt !== existing?.scheduledAt.getTime()) {
+		const sameInstant = await tx.scheduledPushDelivery.findUnique({
+			where: { membershipId_kind_scheduledAt: groupKey },
+			select: { id: true },
+		});
+		if (sameInstant) return null;
+	}
 
 	const member = await tx.householdMember.findFirst({
 		where: { id: membershipId, householdId, joinedAt: { lte: now } },
@@ -72,6 +82,10 @@ export const claimScheduledPush = async <Item extends ScheduledPushItem>(
 	if (!candidates.length) {
 		if (existing) {
 			await tx.scheduledPushDelivery.update({ where: { id: existing.id }, data: { status: "SKIPPED", retryAt: null } });
+		} else if (periodKey) {
+			await tx.scheduledPushDelivery.create({
+				data: { ...groupKey, periodKey, status: "SKIPPED", attemptedAt: now },
+			});
 		}
 		return null;
 	}
@@ -100,8 +114,8 @@ export const claimScheduledPush = async <Item extends ScheduledPushItem>(
 
 	const state = { status: send ? ("SENDING" as const) : ("SKIPPED" as const), attemptedAt: now, retryAt: null };
 	const delivery = existing
-		? await tx.scheduledPushDelivery.update({ where: { id: existing.id }, data: state })
-		: await tx.scheduledPushDelivery.create({ data: { ...groupKey, ...state } });
+		? await tx.scheduledPushDelivery.update({ where: { id: existing.id }, data: { ...state, scheduledAt } })
+		: await tx.scheduledPushDelivery.create({ data: { ...groupKey, periodKey, ...state } });
 
 	if (!existing) {
 		for (const item of selected) {

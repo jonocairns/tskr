@@ -7,6 +7,7 @@ import { getHouseholdAssignedTasks } from "@/lib/dashboard/queries";
 import { applyUserPresetOrdering } from "@/lib/presetTaskOrdering";
 import { getSharedPresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
+import { getRecapTaskLogicalKey, isUntimedRecapTask, TASK_RECAP_KIND } from "@/lib/taskRecaps";
 import { getTaskReminderLogicalKey, TASK_REMINDER_KIND } from "@/lib/taskReminders";
 
 export const getTaskSuggestions = (householdId: string, db: Pick<typeof prisma, "presetTask"> = prisma) =>
@@ -39,10 +40,10 @@ export const getTasksTodoPageData = async ({
 			? prisma.scheduledPushDelivery.findFirst({
 					where: {
 						id: reminderId,
-						kind: TASK_REMINDER_KIND,
+						kind: { in: [TASK_REMINDER_KIND, TASK_RECAP_KIND] },
 						membership: { householdId, userId: actingUserId },
 					},
-					select: { items: { select: { taskId: true, logicalKey: true } } },
+					select: { kind: true, periodKey: true, items: { select: { taskId: true, logicalKey: true } } },
 				})
 			: null,
 	]);
@@ -58,22 +59,31 @@ export const getTasksTodoPageData = async ({
 			timeZone,
 		});
 	const remindedKeys = new Map(reminder?.items.map(({ taskId, logicalKey }) => [taskId, logicalKey]));
+	const recapPeriod = reminder?.kind === TASK_RECAP_KIND ? reminder.periodKey : null;
 	const remindedEntries = reminder
 		? getEntries(
 				tasks.filter((task) => {
 					const key = remindedKeys.get(task.id);
 					if (!key) return false;
+					if (recapPeriod) {
+						return (
+							(task.assignedToId === null || task.assignedToId === actingUserId) &&
+							isUntimedRecapTask(task) &&
+							getRecapTaskLogicalKey(recapPeriod, task, now, timeZone) === key
+						);
+					}
 					const cycleStart = task.isRecurring
 						? getAssignedTaskPeriodBounds(now, task.cadenceIntervalMinutes, timeZone).periodStart
 						: null;
 					return getTaskReminderLogicalKey(task, cycleStart) === key;
 				}),
-			).filter((entry) => entry.state === "available")
+			).filter((entry) => entry.state === "available" && (!recapPeriod || entry.pendingCompleters.length === 0))
 		: null;
 	const shownInReminder = new Set(remindedEntries?.map((entry) => entry.id));
 	return {
 		entries: getEntries(filtered).filter((entry) => !shownInReminder.has(entry.id)),
 		remindedEntries,
+		isRecap: Boolean(recapPeriod),
 		refreshAt: getTaskTimingRefreshAt(filtered, now),
 		hiddenOwnTasks: tasks
 			.filter(

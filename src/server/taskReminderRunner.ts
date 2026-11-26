@@ -12,6 +12,7 @@ import {
 	type ScheduledPushItem,
 	sendClaimedScheduledPush,
 } from "@/server/scheduledPush";
+import { runTaskRecapTick } from "@/server/taskRecapRunner";
 import { getReminderRecipient } from "@/server/taskReminderSettings";
 import { materializeHouseholdTaskOccurrences } from "@/server/taskSchedules";
 
@@ -156,13 +157,18 @@ export const startTaskReminderWorker = () => {
 	if (started) return;
 	started = true;
 	const tick = async () => {
-		try {
-			await runTaskReminderTick();
-		} catch (error) {
-			console.error("[scheduled-push] reminder tick failed", error);
-		} finally {
-			setTimeout(tick, tickIntervalMs).unref();
+		const jobs = [
+			["reminder", runTaskReminderTick],
+			["recap", runTaskRecapTick],
+		] as const;
+		for (const [name, run] of jobs) {
+			try {
+				await run();
+			} catch (error) {
+				console.error(`[scheduled-push] ${name} tick failed`, error);
+			}
 		}
+		setTimeout(tick, tickIntervalMs).unref();
 	};
 	void tick();
 };

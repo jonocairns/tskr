@@ -228,7 +228,7 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 								className="space-y-3 rounded-md border p-3"
 							>
 								<h2 id="reminded-tasks-title" className="font-semibold">
-									{t("Reminded tasks")}
+									{todoData.isRecap ? t("Tasks from your recap") : t("Reminded tasks")}
 								</h2>
 								{todoData.remindedEntries.length ? (
 									<AssignedTaskTable
