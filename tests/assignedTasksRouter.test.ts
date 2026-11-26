@@ -2043,6 +2043,90 @@ test("rechecks the cutoff separately before sending to each device", async () =>
 	});
 });
 
+test.each([
+	{ deadline: "01", unsubscribed: false },
+	{ deadline: "02", unsubscribed: false },
+	{ deadline: "04", unsubscribed: false },
+	{ deadline: "04", unsubscribed: true },
+])(
+	"keeps device retry times independent with a 07:$deadline cutoff (unsubscribed: $unsubscribed)",
+	async ({ deadline, unsubscribed }) => {
+		await withTaskClock("2026-11-23T20:00:00Z", async () => {
+			await reminderSetup();
+			const short = await oneOffReminder();
+			const longer = await oneOffReminder();
+			for (const [task, minute] of [
+				[short, "01"],
+				[longer, deadline],
+			] as const) {
+				await manage.saveTiming({
+					householdId,
+					id: task.id,
+					scope: "occurrence",
+					timing: { ...emptyTiming, by: `2026-11-24T20:${minute}` },
+				});
+			}
+			await prisma.pushSubscription.create({
+				data: { id: "another", endpoint: "https://push.invalid/another", userId: "doer", p256dh: "fake", auth: "fake" },
+			});
+			const cutoff = new Date("2026-11-24T07:01:00Z");
+			const providerRetryAt = new Date("2026-11-24T07:02:00Z");
+			let now = new Date(+cutoff - 1);
+			const clock = () => now;
+			const sender = fakePush().mockImplementationOnce(async () => {
+				now = cutoff;
+				return "RETRY";
+			});
+			await runTaskReminderTick({ clock, sender });
+			expect(sender).toHaveBeenCalledTimes(1);
+			const rejectedId = sender.mock.calls[0][0].id;
+			const unstartedId = rejectedId === "device" ? "another" : "device";
+			const readDevice = (subscriptionId: string) =>
+				prisma.scheduledPushDevice.findFirstOrThrow({ where: { subscriptionId } });
+			const readDelivery = () => prisma.scheduledPushDelivery.findFirstOrThrow();
+			const longerIsLive = deadline !== "01";
+			const canRetryRejection = deadline === "04";
+			expect(await readDevice(rejectedId)).toMatchObject({
+				status: canRetryRejection ? "RETRY" : "FAILED",
+				retryAt: canRetryRejection ? providerRetryAt : null,
+			});
+			expect(await readDevice(unstartedId)).toMatchObject({
+				status: longerIsLive ? "RETRY" : "SKIPPED",
+				retryAt: longerIsLive ? cutoff : null,
+			});
+			expect(await readDelivery()).toMatchObject({
+				status: longerIsLive ? "RETRY" : "FAILED",
+				retryAt: longerIsLive ? cutoff : null,
+			});
+
+			if (unsubscribed) await prisma.pushSubscription.delete({ where: { id: unstartedId } });
+			const retried = fakePush();
+			now = new Date(+cutoff + 15_000);
+			await runTaskReminderTick({ clock, sender: retried });
+			const sentEarly = longerIsLive && !unsubscribed;
+			expect(retried.mock.calls.map(([{ id }]) => id)).toEqual(sentEarly ? [unstartedId] : []);
+			if (sentEarly) {
+				expect(retried.mock.calls[0][1].title).toBe("Task reminder");
+				expect(await prisma.scheduledPushItem.findMany({ select: { taskId: true } })).toEqual([{ taskId: longer.id }]);
+			}
+			expect(await readDelivery()).toMatchObject({ retryAt: canRetryRejection ? providerRetryAt : null });
+			if (unsubscribed) expect(await readDevice(unstartedId)).toMatchObject({ status: "SKIPPED", retryAt: null });
+
+			await prisma.$disconnect();
+			now = new Date(+providerRetryAt - 1);
+			await runTaskReminderTick({ clock, sender: retried });
+			expect(retried).toHaveBeenCalledTimes(Number(sentEarly));
+			now = providerRetryAt;
+			await runTaskReminderTick({ clock, sender: retried });
+			expect(retried.mock.calls.map(([{ id }]) => id)).toEqual([
+				...(sentEarly ? [unstartedId] : []),
+				...(canRetryRejection ? [rejectedId] : []),
+			]);
+			expect(await readDelivery()).toMatchObject({ status: longerIsLive ? "SENT" : "FAILED", retryAt: null });
+		});
+	},
+);
+
 test("an abandoned in-flight claim remains sealed after a worker restart", async () => {
 	await withTaskClock("2026-11-23T20:00:00Z", async () => {
 		const member = await reminderSetup();
@@ -2065,6 +2149,80 @@ test("an abandoned in-flight claim remains sealed after a worker restart", async
 		await runTaskReminderTick({ sender });
 		expect(sender).not.toHaveBeenCalled();
 		expect(await prisma.scheduledPushDelivery.findFirst()).toMatchObject({ status: "AMBIGUOUS" });
+	});
+});
+
+test("abandoning a claim seals its device and preserves an unclaimed future retry", async () => {
+	await withTaskClock("2026-11-23T20:00:00Z", async () => {
+		const { id: membershipId } = await reminderSetup();
+		const task = await oneOffReminder();
+		await prisma.pushSubscription.create({
+			data: { id: "another", endpoint: "https://push.invalid/another", userId: "doer", p256dh: "fake", auth: "fake" },
+		});
+		const due = new Date("2026-11-24T07:01:00Z");
+		const future = new Date("2026-11-24T07:04:00Z");
+		const kind = "taskReminder";
+		const { id } = await prisma.scheduledPushDelivery.create({
+			data: {
+				membershipId,
+				kind,
+				status: "RETRY",
+				scheduledAt: new Date(reminderDue),
+				retryAt: due,
+				devices: {
+					create: [
+						{ subscriptionId: "device", status: "RETRY", retryAt: due },
+						{ subscriptionId: "another", status: "RETRY", retryAt: future },
+					],
+				},
+				items: { create: { membershipId, kind, taskId: task.id, logicalKey: `task:${task.id}` } },
+			},
+		});
+		let now = due;
+		const clock = () => now;
+		const startHeldTick = async () => {
+			const started = Promise.withResolvers<string>();
+			const done = Promise.withResolvers<Awaited<ReturnType<PushSender>>>();
+			const tick = runTaskReminderTick({
+				clock,
+				sender: async (device) => {
+					started.resolve(device.id);
+					return done.promise;
+				},
+			});
+			const deviceId = await Promise.race([started.promise, tick]);
+			return { deviceId, finish: () => done.resolve("SENT"), tick };
+		};
+		const initial = await startHeldTick();
+		expect(initial.deviceId).toBe("device");
+
+		now = new Date("2026-11-24T07:03:00Z");
+		const sweep = fakePush();
+		await runTaskReminderTick({ clock, sender: sweep });
+		expect(sweep).not.toHaveBeenCalled();
+		expect(await prisma.scheduledPushDelivery.findUnique({ where: { id } })).toMatchObject({
+			status: "RETRY",
+			retryAt: future,
+		});
+
+		now = future;
+		const recovered = await startHeldTick();
+		expect(recovered.deviceId).toBe("another");
+		initial.finish();
+		await initial.tick;
+		expect(await prisma.scheduledPushDelivery.findUnique({ where: { id } })).toMatchObject({ status: "SENDING" });
+		recovered.finish();
+		await recovered.tick;
+		expect(
+			await prisma.scheduledPushDevice.findMany({
+				where: { deliveryId: id },
+				orderBy: { subscriptionId: "asc" },
+				select: { status: true, retryAt: true },
+			}),
+		).toEqual([
+			{ status: "SENT", retryAt: null },
+			{ status: "AMBIGUOUS", retryAt: null },
+		]);
 	});
 });
 
