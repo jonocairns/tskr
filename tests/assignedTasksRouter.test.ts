@@ -1340,6 +1340,71 @@ test("an earlier series opening closes the open predecessor and Quick log credit
 	});
 });
 
+test("clearing an explicit occurrence cutoff uses the next version's earlier opening", async () => {
+	await withTaskClock("2026-11-23T21:00:00Z", async () => {
+		const source = await makeTask({ isRecurring: false, assignedToId: null });
+		const seriesEdit = { householdId, id: source.id, scope: "series" as const, interval: 10080 as const };
+		await manage.saveTiming({
+			...seriesEdit,
+			timing: { ...emptyTiming, show: "2026-11-24T18:00", expires: "2026-12-01T16:30" },
+		});
+		const schedule = await prisma.taskSchedule.findUniqueOrThrow({ where: { sourceId: source.id } });
+		const first = await prisma.assignedTask.findFirstOrThrow({
+			where: { occurrenceScheduleId: schedule.id, schedulePosition: 0 },
+		});
+		jest.setSystemTime(new Date("2026-12-01T03:00:00Z"));
+		await manage.saveTiming({
+			...seriesEdit,
+			position: 1,
+			timing: { ...emptyTiming, show: "2026-12-01T17:00" },
+		});
+		const { occurrence } = await manage.timingDetails({ householdId, id: first.id });
+		if (!occurrence) throw new Error("Expected the current occurrence");
+		expect(occurrence.timing.expiresAt).toEqual(new Date("2026-12-01T03:30:00Z"));
+		const clearCutoff = {
+			householdId,
+			id: first.id,
+			scope: "occurrence" as const,
+			timing: { ...occurrence.local, expires: null },
+		};
+		const timing = { expiresAt: new Date("2026-12-01T04:00:00Z"), hasExplicitExpiry: false };
+		expect(await manage.previewTiming(clearCutoff)).toMatchObject({ timing });
+		expect(await manage.saveTiming(clearCutoff)).toMatchObject({ timing });
+		expect(await prisma.assignedTask.findUniqueOrThrow({ where: { id: first.id } })).toMatchObject(timing);
+
+		jest.setSystemTime(new Date("2026-12-01T04:30:00Z"));
+		const next = await prisma.assignedTask.findFirstOrThrow({
+			where: { occurrenceScheduleId: schedule.id, schedulePosition: 1 },
+		});
+		expect(await quickLog()).toMatchObject({ entry: { assignedTaskId: next.id } });
+	});
+});
+
+test("a delayed opening still generates an unmaterialized predecessor during its extended window", async () => {
+	await withTaskClock("2026-11-23T21:00:00Z", async () => {
+		const source = await makeTask({ isRecurring: false, assignedToId: null });
+		const seriesEdit = { householdId, id: source.id, scope: "series" as const, interval: 10080 as const };
+		await manage.saveTiming({ ...seriesEdit, timing: { ...emptyTiming, show: "2026-11-24T18:00" } });
+		const schedule = await prisma.taskSchedule.findUniqueOrThrow({ where: { sourceId: source.id } });
+		const predecessor = { occurrenceScheduleId: schedule.id, schedulePosition: 0 };
+		jest.setSystemTime(new Date("2026-12-01T03:00:00Z"));
+		await manage.saveTiming({
+			...seriesEdit,
+			position: 1,
+			timing: { ...emptyTiming, show: "2026-12-01T19:00" },
+		});
+		const expiration = new Date("2026-12-01T06:00:00Z");
+		expect((await prisma.assignedTask.findFirstOrThrow({ where: predecessor })).expiresAt).toEqual(expiration);
+		await prisma.assignedTask.deleteMany({ where: predecessor });
+
+		jest.setSystemTime(new Date("2026-12-01T05:30:00Z"));
+		await refreshHouseholdTaskOccurrences(householdId, new Date());
+		const generated = await prisma.assignedTask.findFirstOrThrow({ where: predecessor });
+		expect(generated.expiresAt).toEqual(expiration);
+		expect(await quickLog()).toMatchObject({ entry: { assignedTaskId: generated.id } });
+	});
+});
+
 test("calendar tasks respect household boundaries, preserve moved and skipped rows, and share Quick log capacity", async () => {
 	await withTaskClock("2026-11-23T21:00:00Z", async () => {
 		const source = await makeTask({ isRecurring: false, assignedToId: null });

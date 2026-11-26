@@ -30,6 +30,9 @@ export const getTaskScheduleLocal = (template: TaskScheduleTemplate, position: n
 	};
 };
 
+export const getTaskScheduleOpening = (template: TaskScheduleTemplate, position: number) =>
+	resolveTaskLocal(getTaskScheduleLocal(template, position).show, template.timeZone);
+
 export const getTaskScheduleTiming = (
 	template: TaskScheduleTemplate,
 	position: number,
@@ -39,9 +42,7 @@ export const getTaskScheduleTiming = (
 	const timing = resolveTaskTiming(local, template.timeZone);
 	return {
 		...timing,
-		expiresAt:
-			timing.expiresAt ??
-			resolveTaskLocal(getTaskScheduleLocal(followingTemplate, position + 1).show, followingTemplate.timeZone),
+		expiresAt: timing.expiresAt ?? getTaskScheduleOpening(followingTemplate, position + 1),
 	};
 };
 
@@ -54,11 +55,9 @@ export const getTaskSchedulePosition = (template: TaskScheduleTemplate, at: Date
 		? ((local.year - anchor.year) * 12 + local.month - anchor.month) / months
 		: anchor.toPlainDate().until(local.toPlainDate()).days / (template.interval / 1440);
 	const position = template.anchorPosition + Math.floor(distance);
-	const opening = (candidate: number) =>
-		resolveTaskLocal(getTaskScheduleLocal(template, candidate).show, template.timeZone);
 	// A fold can rewind the local date after the next position has already opened.
-	if (opening(position + 1) <= at) return position + 1;
-	return opening(position) > at ? position - 1 : position;
+	if (getTaskScheduleOpening(template, position + 1) <= at) return position + 1;
+	return getTaskScheduleOpening(template, position) > at ? position - 1 : position;
 };
 
 export const getDefaultScheduleOpening = ({ show, at, by }: TaskTimingInput) =>

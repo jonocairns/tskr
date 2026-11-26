@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import {
 	getDefaultScheduleOpening,
 	getTaskScheduleLocal,
+	getTaskScheduleOpening,
 	getTaskSchedulePosition,
 	getTaskScheduleTiming,
 	type TaskScheduleTemplate,
@@ -90,15 +91,20 @@ export const materializeHouseholdTaskOccurrences = async (
 	});
 	for (const schedule of schedules) {
 		for (const [index, version] of schedule.versions.entries()) {
-			const position = getTaskSchedulePosition(version, at);
+			const estimate = getTaskSchedulePosition(version, at);
 			const end = schedule.versions[index + 1]?.firstPosition ?? Infinity;
-			if (position >= version.firstPosition && position < end) {
+			const position = Math.min(estimate, end - 1);
+			// A later version can extend the outgoing version's last window past its usual opening.
+			if (
+				position >= version.firstPosition &&
+				(estimate < end || getSeriesTiming(schedule.versions, version, position).expiresAt > at)
+			) {
 				await materializeTaskOccurrence(tx, schedule, position);
 			}
 			// Keep upcoming rows available for editing individual occurrences.
 			let remaining = 2;
 			for (
-				let candidate = Math.max(version.firstPosition, position + 1);
+				let candidate = Math.max(version.firstPosition, estimate + 1);
 				candidate < end && remaining > 0;
 				candidate++
 			) {
@@ -415,6 +421,10 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 		if (!timing.expiresAt) {
 			const keepsOpening = timing.availableAt?.getTime() === task.availableAt?.getTime();
 			timing.expiresAt = keepsOpening && !task.hasExplicitExpiry ? task.expiresAt : null;
+			if (!timing.expiresAt && timing.availableAt?.getTime() === getTaskScheduleOpening(version, position).getTime()) {
+				const followingVersion = getVersion(schedule.versions, position + 1) ?? version;
+				timing.expiresAt = getTaskScheduleOpening(followingVersion, position + 1);
+			}
 			if (!timing.expiresAt) {
 				const local = Temporal.PlainDateTime.from(opens);
 				const original = getTaskScheduleLocal(version, position).show;
@@ -526,7 +536,7 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 				...schedule,
 				versions: [...schedule.versions.filter((existing) => existing.firstPosition < version.firstPosition), version],
 			};
-			const nextOpening = resolveTaskLocal(getTaskScheduleLocal(version, version.firstPosition).show, version.timeZone);
+			const nextOpening = getTaskScheduleOpening(version, version.firstPosition);
 			// An open predecessor's default cutoff follows the next canonical opening.
 			await tx.assignedTask.updateMany({
 				where: {
