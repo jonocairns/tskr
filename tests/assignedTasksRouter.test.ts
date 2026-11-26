@@ -2006,6 +2006,43 @@ test("reclaims live reminders when a short item expires before transport", async
 	});
 });
 
+test("rechecks the cutoff separately before sending to each device", async () => {
+	await withTaskClock("2026-11-23T20:00:00Z", async () => {
+		await reminderSetup();
+		const short = await oneOffReminder();
+		await oneOffReminder();
+		await manage.saveTiming({
+			householdId,
+			id: short.id,
+			scope: "occurrence",
+			timing: { ...emptyTiming, by: "2026-11-24T20:01" },
+		});
+		await prisma.pushSubscription.create({
+			data: { id: "another", endpoint: "https://push.invalid/another", userId: "doer", p256dh: "fake", auth: "fake" },
+		});
+		const cutoff = new Date("2026-11-24T07:01:00Z");
+		let now = new Date(cutoff.getTime() - 1);
+		const clock = () => now;
+		const sender = fakePush().mockImplementationOnce(async () => {
+			now = cutoff;
+			return "SENT";
+		});
+		await runTaskReminderTick({ clock, sender });
+		expect(sender).toHaveBeenCalledTimes(1);
+		expect(await prisma.scheduledPushDelivery.findFirst()).toMatchObject({ status: "RETRY", retryAt: cutoff });
+
+		now = new Date(cutoff.getTime() + 15_000);
+		await runTaskReminderTick({ clock, sender });
+		expect(sender).toHaveBeenCalledTimes(2);
+		const [[firstDevice, firstPush], [secondDevice, secondPush]] = sender.mock.calls;
+		expect(secondDevice.id).not.toBe(firstDevice.id);
+		expect(firstPush.title).toBe("Task reminders");
+		expect(secondPush.title).toBe("Task reminder");
+		expect(secondPush.url).not.toBe(firstPush.url);
+		expect(await prisma.scheduledPushDelivery.findFirst()).toMatchObject({ status: "SENT", retryAt: null });
+	});
+});
+
 test("an abandoned in-flight claim remains sealed after a worker restart", async () => {
 	await withTaskClock("2026-11-23T20:00:00Z", async () => {
 		const member = await reminderSetup();

@@ -160,19 +160,22 @@ export const sendClaimedScheduledPush = async (
 	clock: () => Date,
 	sender: PushSender = sendSubscriptionPush,
 ) => {
-	const startedAt = clock().getTime();
-	const remainingMs = claim.expiresAt - startedAt;
-	const ttl = Math.floor(remainingMs / 1000);
-	const unsent = claim.items.some((item) => item.expiresAt.getTime() > startedAt) ? "RETRY" : "SKIPPED";
 	const outcomes = await Promise.all(
 		claim.devices.map(async (device) => {
-			const outcome = remainingMs <= 0 ? unsent : await sender(device, payload, ttl).catch(() => "AMBIGUOUS" as const);
-			return { device, outcome } as const;
+			const startedAt = clock().getTime();
+			const remainingMs = claim.expiresAt - startedAt;
+			if (remainingMs <= 0) {
+				const stillLive = claim.items.some((item) => item.expiresAt.getTime() > startedAt);
+				return { device, outcome: stillLive ? "RETRY" : "SKIPPED", attempted: false } as const;
+			}
+			const outcome = await sender(device, payload, Math.floor(remainingMs / 1000)).catch(() => "AMBIGUOUS" as const);
+			return { device, outcome, attempted: true } as const;
 		}),
 	);
 	const now = clock();
-	// Expiry before transport is definite non-delivery. Reclaim on the next tick without provider backoff.
-	const retryAt = new Date(now.getTime() + (remainingMs <= 0 ? 0 : retryDelayMs));
+	// Only a provider rejection needs backoff. Unsent devices with live items can retry on the next tick.
+	const backoff = outcomes.some(({ attempted, outcome }) => attempted && outcome === "RETRY") ? retryDelayMs : 0;
+	const retryAt = new Date(now.getTime() + backoff);
 	const canRetry = claim.items.some((item) => item.expiresAt > retryAt);
 	await db.$transaction(async (tx) => {
 		// A process that finishes after the abandonment cutoff cannot reopen that attempt.
