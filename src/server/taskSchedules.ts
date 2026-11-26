@@ -655,10 +655,7 @@ export const readTaskTimingDetails = async ({
 					following,
 				}
 			: null,
-		following:
-			completionFollowing ??
-			(timing?.position === occurrence?.schedulePosition ? following : timing) ??
-			null,
+		following: completionFollowing ?? (timing?.position === occurrence?.schedulePosition ? following : timing) ?? null,
 	};
 };
 type TimingEdit = {

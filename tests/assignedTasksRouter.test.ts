@@ -1092,7 +1092,7 @@ test("a Tuesday completion recorded on Wednesday produces one fortnightly succes
 		await expect(complete.complete({ householdId, id: next.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
 		await expect(complete.complete({ householdId, id: next.id, performedAt })).rejects.toMatchObject({
 			code: "BAD_REQUEST",
-			message: "Task already completed for this cadence",
+			cause: { appErrorCode: "TASK_OCCURRENCE_UNAVAILABLE" },
 		});
 		await prisma.household.update({ where: { id: householdId }, data: { timeZone: "America/New_York" } });
 		await approval.updateStatus({ id: completion.id, action: "approve" });
@@ -1254,8 +1254,21 @@ test("reverting a predecessor preserves a recorded successor, and late repair ke
 			assignedTaskId: next.id,
 		});
 		await expect(complete.complete({ householdId, id: task.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-		const repair = await complete.complete({ householdId, id: following.id, performedAt: first.createdAt });
-		expect(repair.entry.assignedTaskId).toBe(task.id);
+		const historicalRepair = { householdId, id: following.id, performedAt: first.createdAt };
+		const preview = await complete.previewLateCompletion(historicalRepair);
+		expect(preview).toMatchObject({ id: task.id, assigneeId: "doer" });
+		const commitRepair = () => complete.complete({ ...historicalRepair, expectedTarget: preview });
+		const repairs = await Promise.allSettled([commitRepair(), commitRepair()]);
+		expect(repairs).toEqual(
+			expect.arrayContaining([
+				{
+					status: "fulfilled",
+					value: expect.objectContaining({ entry: expect.objectContaining({ assignedTaskId: task.id }) }),
+				},
+				{ status: "rejected", reason: expect.objectContaining({ code: "BAD_REQUEST" }) },
+			]),
+		);
+		expect(await qualifyingCount(task.id)).toBe(1);
 		expect(await completionRepeatSuccessor(task.id)).toMatchObject({ id: next.id, dueAt: next.dueAt });
 
 		await manage.delete({ householdId, id: following.id });
@@ -1283,7 +1296,8 @@ test("Sunday's late completion counts in Sunday Done and cadence, with Monday su
 	await withTaskClock("2026-11-29T11:05:00Z", async () => {
 		const task = await makeTask({ cadenceIntervalMinutes: 10080 });
 		const performedAt = new Date("2026-11-29T10:55:00Z");
-		const request = { householdId, id: task.id, performedAt };
+		const input = { householdId, id: task.id, performedAt };
+		const request = { ...input, expectedTarget: await complete.previewLateCompletion(input) };
 		const { entry } = await complete.complete(request);
 		expect(entry).toMatchObject({
 			status: "PENDING",
@@ -1426,10 +1440,23 @@ test("late direct completion credits a unique earlier position in the chosen cal
 		const where = { occurrenceSchedule: { sourceId: source.id } };
 		const current = await prisma.assignedTask.findFirstOrThrow({ where: { ...where, schedulePosition: 5 } });
 		const performedAt = new Date("2026-11-28T06:00:00Z");
-		const request = { householdId, id: current.id, performedAt };
+		const input = { householdId, id: current.id, performedAt };
 		expect(await prisma.assignedTask.findFirst({ where: { ...where, schedulePosition: 4 } })).toBeNull();
-		const { entry } = await complete.complete(request);
+		const preview = await complete.previewLateCompletion(input);
 		const historical = await prisma.assignedTask.findFirstOrThrow({ where: { ...where, schedulePosition: 4 } });
+		expect(preview).toMatchObject({ id: historical.id, assigneeId: "doer", assigneeName: "Sam" });
+		expect(await prisma.pointLog.count()).toBe(0);
+
+		await prisma.assignedTask.update({ where: { id: historical.id }, data: { assignedToId: null } });
+		await expect(complete.complete({ ...input, expectedTarget: preview })).rejects.toMatchObject({
+			code: "CONFLICT",
+			cause: { appErrorCode: "TASK_OCCURRENCE_CHANGED" },
+		});
+		expect(await prisma.pointLog.count()).toBe(0);
+		const refreshed = await complete.previewLateCompletion(input);
+		expect(refreshed).toMatchObject({ id: historical.id, assigneeId: null, assigneeName: null });
+		const request = { ...input, expectedTarget: refreshed };
+		const { entry } = await complete.complete(request);
 		expect(entry).toMatchObject({ assignedTaskId: historical.id, performedAt });
 		await expect(complete.complete(request)).rejects.toMatchObject({ code: "BAD_REQUEST" });
 		expect(await complete.complete({ householdId, id: current.id })).toMatchObject({
@@ -1468,18 +1495,40 @@ test("late direct completion resolves overlap after checking pending capacity", 
 		const performedAt = new Date("2026-11-25T06:00:00Z");
 		const request = { householdId, id: current.id, performedAt };
 
-		await expect(complete.complete(request)).rejects.toMatchObject({
+		await expect(complete.previewLateCompletion(request)).rejects.toMatchObject({
 			code: "BAD_REQUEST",
 			cause: { appErrorCode: "AMBIGUOUS_TASK_OCCURRENCE" },
 		});
 		expect(await prisma.pointLog.count()).toBe(0);
-		const pending = await complete.complete({ ...request, id: earlier.id });
-		expect(pending.entry).toMatchObject({ status: "PENDING", assignedTaskId: earlier.id });
-		await expect(complete.complete(request)).resolves.toMatchObject({
-			entry: { status: "PENDING", assignedTaskId: otherHistorical.id, performedAt },
+		const selected = { ...request, id: earlier.id };
+		const selectedPreview = await complete.previewLateCompletion(selected);
+		expect(selectedPreview.id).toBe(earlier.id);
+		await expect(complete.complete({ ...request, expectedTarget: selectedPreview })).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			cause: { appErrorCode: "AMBIGUOUS_TASK_OCCURRENCE" },
 		});
+		const pending = await complete.complete({ ...selected, expectedTarget: selectedPreview });
+		expect(pending.entry).toMatchObject({ status: "PENDING", assignedTaskId: earlier.id });
+		await expect(complete.previewLateCompletion(selected)).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			cause: { appErrorCode: "TASK_OCCURRENCE_UNAVAILABLE" },
+		});
+		const preview = await complete.previewLateCompletion(request);
+		expect(preview.id).toBe(otherHistorical.id);
+		const submit = () => complete.complete({ ...request, expectedTarget: preview });
+		const results = await Promise.allSettled([submit(), submit()]);
+		expect(results.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+		expect(await qualifyingCount(otherHistorical.id)).toBe(1);
 		expect(await qualifyingCount(earlier.id)).toBe(1);
 		expect(await qualifyingCount(current.id)).toBe(0);
+
+		await ownLogs.updateStatus({ id: pending.entry.id, action: "revert" });
+		expect((await complete.previewLateCompletion(request)).id).toBe(earlier.id);
+		await expect(submit()).rejects.toMatchObject({
+			code: "CONFLICT",
+			cause: { appErrorCode: "TASK_OCCURRENCE_CHANGED" },
+		});
+		expect(await qualifyingCount(earlier.id)).toBe(0);
 	});
 });
 
@@ -1497,15 +1546,21 @@ test("fold choices credit different task windows and the server rejects a future
 		const boundary = new Date("2026-11-01T05:00:00Z");
 		const first = await makeTask({ isRecurring: false, expiresAt: boundary });
 		const second = await makeTask({ isRecurring: false, availableAt: boundary });
-		await expect(complete.complete({ householdId, id: second.id, performedAt: options[1].at })).rejects.toMatchObject({
+		const secondInput = { householdId, id: second.id, performedAt: options[1].at };
+		await expect(complete.previewLateCompletion(secondInput)).rejects.toMatchObject({
 			code: "BAD_REQUEST",
 			message: "Choose a time in the past.",
 		});
-		await expect(complete.complete({ householdId, id: first.id, performedAt: options[0].at })).resolves.toMatchObject({
+		const firstInput = { householdId, id: first.id, performedAt: options[0].at };
+		await expect(
+			complete.complete({ ...firstInput, expectedTarget: await complete.previewLateCompletion(firstInput) }),
+		).resolves.toMatchObject({
 			entry: { assignedTaskId: first.id, performedAt: options[0].at },
 		});
 		jest.setSystemTime(new Date("2026-11-01T06:00:00Z"));
-		await expect(complete.complete({ householdId, id: second.id, performedAt: options[1].at })).resolves.toMatchObject({
+		await expect(
+			complete.complete({ ...secondInput, expectedTarget: await complete.previewLateCompletion(secondInput) }),
+		).resolves.toMatchObject({
 			entry: { assignedTaskId: second.id, performedAt: options[1].at },
 		});
 	});

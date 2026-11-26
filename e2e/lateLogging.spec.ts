@@ -1,10 +1,10 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { expect, test } from "@playwright/test";
-import { formatDate } from "../src/lib/formatDate";
+import { formatDate, formatDateTime } from "../src/lib/formatDate";
 import { getTodoTaskAnchor } from "../src/lib/tasks/href";
 import { openDashboard, openTasks, taskTile } from "./support/dashboard";
 import { createHousehold, createPreset, getPrisma } from "./support/db";
-import { AUTH_STATE } from "./support/env";
+import { AUTH_STATE, USERS } from "./support/env";
 
 test.use({ storageState: AUTH_STATE.approver });
 
@@ -92,10 +92,10 @@ test("logs work earlier from To do and chooses an overlapping Quick log occurren
 		.getByRole("button", { name: "Did Take recycling out earlier", exact: true })
 		.click();
 	await dialog.getByLabel("When did you do it?").fill(lateLocal);
-	await dialog.getByRole("button", { name: "Complete", exact: true }).click();
 	await expect(dialog.getByRole("alert")).toHaveText(
 		"Several tasks match this time. Use Did it earlier in Quick log to choose which one to count.",
 	);
+	await expect(dialog.getByRole("button", { name: "Complete", exact: true })).toBeDisabled();
 	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 
 	await openDashboard(page, householdId);
@@ -124,6 +124,114 @@ test("logs work earlier from To do and chooses an overlapping Quick log occurren
 	await openTasks(page, householdId, `tab=done&userId=all&from=${historical}&to=${yesterday}`);
 	await expect(page.getByText("Water herbs", { exact: true })).toBeVisible();
 	await expect(page.getByText("Take recycling out", { exact: true })).toBeVisible();
+});
+
+test("previews Morgan's earlier turn from Avery's reassigned calendar task and refreshes a stale match", async ({
+	page,
+}) => {
+	const { householdId, userIds } = await createHousehold([
+		{ user: "approver", role: "APPROVER" },
+		{ user: "member", role: "DOER" },
+	]);
+	const db = getPrisma();
+	const timeZone = "Pacific/Auckland";
+	const yesterday = Temporal.Now.plainDateISO(timeZone).subtract({ days: 1 });
+	const historicalDay = yesterday.subtract({ days: 1 });
+	const historicalLocal = `${historicalDay}T12:00`;
+	const at = (value: string) => new Date(Temporal.ZonedDateTime.from(`${value}[${timeZone}]`).epochMilliseconds);
+	const label = "Put the bins out";
+	const { presetId } = await createPreset({ householdId, createdById: userIds.approver, label, bucket: "QUICK" });
+	const opening = at(`${historicalDay}T00:00`);
+	const taskData = {
+		householdId,
+		presetId,
+		assignedToId: userIds.member,
+		assignedById: userIds.approver,
+		assignedAt: opening,
+		cadenceTarget: 1,
+		cadenceIntervalMinutes: 1440,
+	};
+	const source = await db.assignedTask.create({
+		data: {
+			...taskData,
+			cadenceEndsAt: opening,
+			schedule: {
+				create: {
+					versions: {
+						create: {
+							firstPosition: 0,
+							anchorPosition: 0,
+							interval: 1440,
+							timeZone,
+							opensLocal: `${historicalDay}T00:00`,
+							atLocal: `${historicalDay}T08:00`,
+						},
+					},
+				},
+			},
+		},
+		include: { schedule: true },
+	});
+	const intendedAt = at(`${historicalDay}T08:00`);
+	const historical = await db.assignedTask.create({
+		data: {
+			...taskData,
+			occurrenceScheduleId: source.schedule?.id,
+			schedulePosition: 0,
+			availableAt: opening,
+			intendedAt,
+			expiresAt: at(`${yesterday}T00:00`),
+		},
+	});
+	// Future turns follow the series assignee, while Morgan's generated turn keeps its assignee.
+	await db.assignedTask.update({ where: { id: source.id }, data: { assignedToId: userIds.approver } });
+
+	await openTasks(page, householdId);
+	const earlier = page.getByRole("button", { name: `Did ${label} earlier` });
+	await earlier.click();
+	const dialog = page.getByRole("alertdialog", { name: "Did it earlier" });
+	const submit = dialog.getByRole("button", { name: "Complete", exact: true });
+	const when = dialog.getByLabel("When did you do it?");
+	await expect(submit).toBeDisabled();
+	await when.fill(`${yesterday}T12:00`);
+	await expect(dialog.getByText(`Assigned to ${USERS.approver.name}`, { exact: true })).toBeVisible();
+	await when.fill(historicalLocal);
+	const morgan = dialog.getByText(`Assigned to ${USERS.member.name}`, { exact: true });
+	await expect(morgan).toBeVisible();
+	await expect(
+		dialog.getByText(`Counts towards ${formatDateTime(intendedAt, { timeZone })}`, { exact: true }),
+	).toBeVisible();
+	await submit.click();
+	await expect(dialog).toBeHidden();
+	const entry = await db.pointLog.findFirstOrThrow({ where: { householdId } });
+	expect(entry).toMatchObject({
+		assignedTaskId: historical.id,
+		userId: userIds.approver,
+		performedAt: at(historicalLocal),
+	});
+	await expect(page.getByRole("button", { name: `Complete ${label}`, exact: true })).toBeVisible();
+
+	await page
+		.getByRole("region", { name: /Notifications/ })
+		.getByRole("button", { name: "Undo" })
+		.click();
+	await expect
+		.poll(async () => (await db.pointLog.findUniqueOrThrow({ where: { id: entry.id } })).revertedAt)
+		.not.toBeNull();
+
+	await earlier.click();
+	await when.fill(historicalLocal);
+	await expect(morgan).toBeVisible();
+	await db.assignedTask.update({ where: { id: historical.id }, data: { assignedToId: null } });
+	await submit.click();
+	await expect(dialog.getByRole("alert")).toHaveText(
+		"The matching task or assignee changed. Refresh the match and review it before completing.",
+	);
+	await expect(submit).toBeDisabled();
+	expect(await db.pointLog.count({ where: { householdId, revertedAt: null } })).toBe(0);
+	await dialog.getByRole("button", { name: "Refresh match" }).click();
+	await expect(dialog.getByText("Open", { exact: true })).toBeVisible();
+	await expect(submit).toBeEnabled();
 });
 
 test.describe("personal tasks", () => {
