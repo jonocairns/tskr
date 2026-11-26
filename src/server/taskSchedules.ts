@@ -37,27 +37,29 @@ const scheduleWhere = (householdId: string, presetId?: string) => ({
 	source: { householdId, presetId, archivedAt: null, preset: { archivedAt: null } },
 });
 
-const getVersion = (schedule: Schedule, position: number) =>
-	schedule.versions.findLast((version) => version.firstPosition <= position);
+const getVersion = <Version extends TaskScheduleTemplate>(versions: Version[], position: number) =>
+	versions.findLast((version) => version.firstPosition <= position);
+
+const getSeriesTiming = (versions: TaskScheduleTemplate[], version: TaskScheduleTemplate, position: number) =>
+	getTaskScheduleTiming(version, position, getVersion(versions, position + 1));
 
 const occurrenceData = (schedule: Schedule, version: TaskScheduleVersion, position: number) => ({
-	...getTaskScheduleTiming(version, position),
+	...getSeriesTiming(schedule.versions, version, position),
 	assignedToId: schedule.source.assignedToId,
 	cadenceIntervalMinutes: version.interval,
 });
 
 // Preserve earlier work, completed tasks, and rows with individual changes when revising a series.
-const getReplaceableOccurrenceWhere = (firstPosition: number) => ({
-	schedulePosition: { gte: firstPosition },
-	status: "ACTIVE" as const,
+const replaceableOccurrenceWhere = {
+	status: "ACTIVE",
 	archivedAt: null,
 	skippedAt: null,
 	occurrenceOverridden: false,
 	logs: { none: {} },
-});
+} as const;
 
 export const materializeTaskOccurrence = async (tx: TransactionClient, schedule: Schedule, position: number) => {
-	const version = getVersion(schedule, position);
+	const version = getVersion(schedule.versions, position);
 	if (!version || schedule.source.archivedAt) return null;
 	const key = { occurrenceScheduleId: schedule.id, schedulePosition: position };
 	const existing = await tx.assignedTask.findUnique({ where: { occurrenceScheduleId_schedulePosition: key } });
@@ -233,6 +235,15 @@ const getOccurrenceTiming = ({ availableAt, intendedAt, dueAt, expiresAt, hasExp
 	hasExplicitExpiry,
 });
 
+const sameLocalTiming = (left: TaskTimingInput, right: TaskTimingInput) =>
+	(["show", "at", "by", "expires"] as const).every((field) => left[field] === right[field]);
+
+const sameOccurrenceTiming = (task: AssignedTask, timing: ResolvedTaskTiming) =>
+	task.hasExplicitExpiry === timing.hasExplicitExpiry &&
+	(["availableAt", "intendedAt", "dueAt", "expiresAt"] as const).every(
+		(field) => task[field]?.getTime() === timing[field]?.getTime(),
+	);
+
 const getSeriesPreview = async (
 	db: Pick<TransactionClient, "assignedTask">,
 	schedule: Schedule | null,
@@ -249,7 +260,9 @@ const getSeriesPreview = async (
 				where: {
 					occurrenceScheduleId: schedule.id,
 					OR: [{ schedulePosition: { gte: next.position } }, { availableAt: { gt: now } }],
-					NOT: template ? getReplaceableOccurrenceWhere(template.firstPosition) : undefined,
+					NOT: template
+						? { ...replaceableOccurrenceWhere, schedulePosition: { gte: template.firstPosition } }
+						: undefined,
 				},
 				include: {
 					logs: {
@@ -272,7 +285,7 @@ const getSeriesPreview = async (
 		const position = row.schedulePosition;
 		if (position == null) continue;
 		kept.add(position);
-		const version = versions.findLast((version) => version.firstPosition <= position);
+		const version = getVersion(versions, position);
 		if (
 			version &&
 			row.availableAt &&
@@ -288,7 +301,10 @@ const getSeriesPreview = async (
 		const start = Math.max(version.firstPosition, getTaskSchedulePosition(version, now) + 1);
 		let remaining = 2;
 		for (let position = start; position < end && remaining > 0; position++) {
-			if (!kept.has(position) && addCandidate(getTaskScheduleTiming(version, position), position, version.timeZone)) {
+			if (
+				!kept.has(position) &&
+				addCandidate(getSeriesTiming(versions, version, position), position, version.timeZone)
+			) {
 				remaining--;
 			}
 		}
@@ -318,7 +334,7 @@ export const readTaskTimingDetails = async ({
 	const occurrenceZone =
 		occurrence?.schedulePosition == null
 			? timeZone
-			: ((schedule && getVersion(schedule, occurrence.schedulePosition)?.timeZone) ?? timeZone);
+			: ((schedule && getVersion(schedule.versions, occurrence.schedulePosition)?.timeZone) ?? timeZone);
 	return {
 		timeZone,
 		cadenceIntervalMinutes: task.cadenceIntervalMinutes,
@@ -380,26 +396,34 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 		if (task.schedule || task.isRecurring || task.skippedAt || task.status !== "ACTIVE" || task._count.logs) {
 			throw badTiming("This task cannot be rescheduled.");
 		}
+		const position = task.schedulePosition ?? 0;
+		const version = schedule && getVersion(schedule.versions, position);
+		const zone = version?.timeZone ?? timeZone;
+		if (sameLocalTiming(edit.timing, getLocalInputs(task, zone))) {
+			return { scope: edit.scope, timing: getOccurrenceTiming(task), timeZone: zone };
+		}
 		if (!schedule) {
 			const timing = resolveTaskTiming(edit.timing, timeZone);
 			assertTimingOrder(timing);
 			return { scope: edit.scope, timing, timeZone };
 		}
-		const position = task.schedulePosition ?? 0;
-		const version = getVersion(schedule, position);
 		if (!version) throw badTiming("This occurrence has no schedule.");
 		const opens = getDefaultScheduleOpening(edit.timing);
 		if (!opens) throw badTiming("Add a time for this occurrence.");
 		const timing = resolveTaskTiming({ ...edit.timing, show: opens }, version.timeZone);
 		assertTimingOrder(timing);
 		if (!timing.expiresAt) {
-			const local = Temporal.PlainDateTime.from(opens);
-			const original = getTaskScheduleLocal(version, position).show;
-			const following = getTaskScheduleLocal(version, position + 1).show;
-			timing.expiresAt = resolveTaskLocal(
-				local.add(Temporal.PlainDateTime.from(original).until(following)),
-				version.timeZone,
-			);
+			const keepsOpening = timing.availableAt?.getTime() === task.availableAt?.getTime();
+			timing.expiresAt = keepsOpening && !task.hasExplicitExpiry ? task.expiresAt : null;
+			if (!timing.expiresAt) {
+				const local = Temporal.PlainDateTime.from(opens);
+				const original = getTaskScheduleLocal(version, position).show;
+				const following = getTaskScheduleLocal(version, position + 1).show;
+				timing.expiresAt = resolveTaskLocal(
+					local.add(Temporal.PlainDateTime.from(original).until(following)),
+					version.timeZone,
+				);
+			}
 			assertTimingOrder(timing);
 		}
 		return { scope: edit.scope, timing, timeZone: version.timeZone };
@@ -421,10 +445,7 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 		next &&
 		canonical &&
 		interval === next.version.interval &&
-		opening === canonical.show &&
-		edit.timing.at === canonical.at &&
-		edit.timing.by === canonical.by &&
-		edit.timing.expires === canonical.expires
+		sameLocalTiming({ ...edit.timing, show: opening }, canonical)
 	) {
 		return { scope: edit.scope, template: null, timeZone: zone };
 	}
@@ -474,10 +495,12 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 		const { task, schedule, timeZone } = context;
 		const plan = planTimingEdit(context, edit, now);
 		if (plan.scope === "occurrence") {
-			await tx.assignedTask.update({
-				where: { id },
-				data: { ...plan.timing, occurrenceOverridden: Boolean(schedule) },
-			});
+			if (!sameOccurrenceTiming(task, plan.timing)) {
+				await tx.assignedTask.update({
+					where: { id },
+					data: { ...plan.timing, occurrenceOverridden: Boolean(schedule) },
+				});
+			}
 			return { ...plan, template: null, following: null };
 		}
 		const { template } = plan;
@@ -499,10 +522,28 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 				create: { ...template, scheduleId: schedule.id },
 				update: template,
 			});
+			const revisedSchedule = {
+				...schedule,
+				versions: [...schedule.versions.filter((existing) => existing.firstPosition < version.firstPosition), version],
+			};
+			const nextOpening = resolveTaskLocal(getTaskScheduleLocal(version, version.firstPosition).show, version.timeZone);
+			// An open predecessor's default cutoff follows the next canonical opening.
+			await tx.assignedTask.updateMany({
+				where: {
+					...replaceableOccurrenceWhere,
+					occurrenceScheduleId: schedule.id,
+					schedulePosition: version.firstPosition - 1,
+					hasExplicitExpiry: false,
+					availableAt: { lte: now },
+					expiresAt: { gt: now },
+				},
+				data: { expiresAt: nextOpening },
+			});
 			const untouched = await tx.assignedTask.findMany({
 				where: {
 					occurrenceScheduleId: schedule.id,
-					...getReplaceableOccurrenceWhere(template.firstPosition),
+					...replaceableOccurrenceWhere,
+					schedulePosition: { gte: template.firstPosition },
 				},
 				select: { id: true, schedulePosition: true },
 			});
@@ -510,7 +551,7 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 				if (row.schedulePosition == null) continue;
 				await tx.assignedTask.update({
 					where: { id: row.id },
-					data: occurrenceData(schedule, version, row.schedulePosition),
+					data: occurrenceData(revisedSchedule, version, row.schedulePosition),
 				});
 			}
 		}

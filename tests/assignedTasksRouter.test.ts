@@ -1260,6 +1260,86 @@ test("series previews use actual upcoming windows while edits use the canonical 
 	});
 });
 
+test("saving an unchanged occurrence across a DST gap keeps its persisted window and series behavior", async () => {
+	await withTaskClock("2026-09-26T10:00:00Z", async () => {
+		const source = await makeTask({ isRecurring: false });
+		const seriesEdit = {
+			householdId,
+			id: source.id,
+			scope: "series" as const,
+			interval: 1440 as const,
+			timing: { ...emptyTiming, show: "2026-09-27T02:30" },
+		};
+		await manage.saveTiming(seriesEdit);
+		const schedule = await prisma.taskSchedule.findUniqueOrThrow({ where: { sourceId: source.id } });
+		const first = await prisma.assignedTask.findFirstOrThrow({
+			where: { occurrenceScheduleId: schedule.id, schedulePosition: 0 },
+		});
+		expect(first).toMatchObject({
+			availableAt: new Date("2026-09-26T14:00:00Z"),
+			expiresAt: new Date("2026-09-27T13:30:00Z"),
+		});
+		const { occurrence } = await manage.timingDetails({ householdId, id: first.id });
+		if (!occurrence) throw new Error("Expected an occurrence timing form");
+		const sameEdit = { householdId, id: first.id, scope: "occurrence" as const, timing: occurrence.local };
+		expect(await manage.previewTiming(sameEdit)).toMatchObject({ timing: occurrence.timing });
+		expect(await manage.saveTiming(sameEdit)).toMatchObject({ timing: occurrence.timing });
+		expect(await prisma.assignedTask.findUniqueOrThrow({ where: { id: first.id } })).toMatchObject({
+			expiresAt: first.expiresAt,
+			occurrenceOverridden: false,
+		});
+
+		await manage.saveTiming({
+			...seriesEdit,
+			position: 0,
+			timing: { ...emptyTiming, show: "2026-09-27T04:00" },
+		});
+		expect(await prisma.assignedTask.findUniqueOrThrow({ where: { id: first.id } })).toMatchObject({
+			availableAt: new Date("2026-09-26T15:00:00Z"),
+			occurrenceOverridden: false,
+		});
+	});
+});
+
+test("an earlier series opening closes the open predecessor and Quick log credits the new pickup", async () => {
+	await withTaskClock("2026-11-23T21:00:00Z", async () => {
+		const source = await makeTask({ isRecurring: false, assignedToId: null });
+		const seriesEdit = {
+			householdId,
+			id: source.id,
+			scope: "series" as const,
+			interval: 10080 as const,
+			timing: { ...emptyTiming, show: "2026-11-24T18:00", by: "2026-11-25T07:00" },
+		};
+		await manage.saveTiming(seriesEdit);
+		const schedule = await prisma.taskSchedule.findUniqueOrThrow({ where: { sourceId: source.id } });
+		const occurrenceAt = (schedulePosition: number) =>
+			prisma.assignedTask.findFirstOrThrow({ where: { occurrenceScheduleId: schedule.id, schedulePosition } });
+		const first = await occurrenceAt(0);
+		expect(first.expiresAt).toEqual(new Date("2026-12-01T05:00:00Z"));
+
+		jest.setSystemTime(new Date("2026-12-01T03:00:00Z"));
+		await manage.saveTiming({
+			...seriesEdit,
+			position: 1,
+			timing: { ...emptyTiming, show: "2026-12-01T17:00", by: "2026-12-02T07:00" },
+		});
+		const next = await occurrenceAt(1);
+		const opening = new Date("2026-12-01T04:00:00Z");
+		expect(next.availableAt).toEqual(opening);
+		expect(await occurrenceAt(0)).toMatchObject({ id: first.id, expiresAt: opening, dueAt: first.dueAt });
+
+		jest.setSystemTime(new Date("2026-12-01T04:30:00Z"));
+		await expect(complete.complete({ householdId, id: first.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(await quickLog()).toMatchObject({ entry: { assignedTaskId: next.id } });
+
+		// A predecessor that had not been loaded before the edit uses the same version boundary.
+		await prisma.assignedTask.delete({ where: { id: first.id } });
+		await refreshHouseholdTaskOccurrences(householdId, new Date());
+		expect((await occurrenceAt(0)).expiresAt).toEqual(opening);
+	});
+});
+
 test("calendar tasks respect household boundaries, preserve moved and skipped rows, and share Quick log capacity", async () => {
 	await withTaskClock("2026-11-23T21:00:00Z", async () => {
 		const source = await makeTask({ isRecurring: false, assignedToId: null });

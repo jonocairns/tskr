@@ -30,13 +30,18 @@ export const getTaskScheduleLocal = (template: TaskScheduleTemplate, position: n
 	};
 };
 
-export const getTaskScheduleTiming = (template: TaskScheduleTemplate, position: number) => {
+export const getTaskScheduleTiming = (
+	template: TaskScheduleTemplate,
+	position: number,
+	followingTemplate = template,
+) => {
 	const local = getTaskScheduleLocal(template, position);
 	const timing = resolveTaskTiming(local, template.timeZone);
 	return {
 		...timing,
 		expiresAt:
-			timing.expiresAt ?? resolveTaskLocal(getTaskScheduleLocal(template, position + 1).show, template.timeZone),
+			timing.expiresAt ??
+			resolveTaskLocal(getTaskScheduleLocal(followingTemplate, position + 1).show, followingTemplate.timeZone),
 	};
 };
 
