@@ -1780,7 +1780,7 @@ const reminderSetup = async (
 
 const reminderAt = "2026-11-24T20:00";
 const reminderDue = "2026-11-24T07:00:00Z";
-const oneOffReminder = async (overrides: Partial<AssignedTask> = {}) => {
+const oneOffReminder = async (overrides: Partial<Prisma.AssignedTaskUncheckedCreateInput> = {}) => {
 	const task = await makeTask({ isRecurring: false, ...overrides });
 	await manage.saveTiming({
 		householdId,
