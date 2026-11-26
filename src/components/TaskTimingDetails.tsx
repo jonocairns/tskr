@@ -4,6 +4,7 @@ import type { inferRouterOutputs } from "@trpc/server";
 import { CalendarClockIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useState } from "react";
+import { OccurrenceAssigneeField, SeriesAssigneeField } from "@/components/TaskAssigneeFields";
 import { TaskReminderFields } from "@/components/TaskReminderFields";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -13,7 +14,7 @@ import { formatCadenceInterval } from "@/lib/assignedTasksCadence";
 import type { DateFormat, TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import { reminderInputSchema } from "@/lib/taskReminders";
-import { TASK_SCHEDULE_INTERVALS, type TaskTimingInput } from "@/lib/taskTiming";
+import { TASK_SCHEDULE_INTERVALS, type TaskScheduleInterval, type TaskTimingInput } from "@/lib/taskTiming";
 import { trpc } from "@/lib/trpc/react";
 import type { AppRouter } from "@/server/routers/_app";
 
@@ -27,6 +28,81 @@ type Formats = { dateFormat: DateFormat; timeFormat: TimeFormat };
 type Props = Formats & { householdId: string; id: string; label: string };
 
 const emptyTiming = { show: null, at: null, by: null, expires: null } satisfies TaskTimingInput;
+
+const CompletionRepeatForm = ({
+	householdId,
+	id,
+	settings,
+	onSaved,
+}: Pick<Props, "householdId" | "id"> & { settings: Details["completionRepeat"]; onSaved: () => void }) => {
+	const { t } = useTranslation();
+	const [repeat, setRepeat] = useState(settings.interval !== null);
+	const [interval, setInterval] = useState<TaskScheduleInterval>(
+		TASK_SCHEDULE_INTERVALS.find((value) => value === settings.interval) ?? 10080,
+	);
+	const nextInterval = repeat ? interval : null;
+	const save = trpc.assignedTasks.saveCompletionRepeat.useMutation({ onSuccess: onSaved });
+	if (!settings.canConfigure) {
+		return settings.interval !== null ? (
+			<p className="text-sm">
+				{t("After completion · {{interval}}", { interval: formatCadenceInterval(settings.interval, t) })}
+			</p>
+		) : null;
+	}
+	return (
+		<form
+			className="space-y-2"
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (!save.isPending && nextInterval !== settings.interval)
+					save.mutate({ householdId, id, interval: nextInterval });
+			}}
+		>
+			<fieldset className="grid gap-2" disabled={save.isPending}>
+				<label className="grid gap-1 text-sm">
+					{t("Repeat")}
+					<select
+						className="h-9 rounded-md border border-input bg-background px-2"
+						value={repeat ? "after" : "none"}
+						onChange={(event) => setRepeat(event.target.value === "after")}
+					>
+						<option value="none">{t("Does not repeat")}</option>
+						<option value="after">{t("After completion")}</option>
+					</select>
+				</label>
+				{repeat ? (
+					<label className="grid gap-1 text-sm">
+						{t("Repeat interval")}
+						<select
+							className="h-9 rounded-md border border-input bg-background px-2"
+							value={interval}
+							onChange={(event) => {
+								const selected = TASK_SCHEDULE_INTERVALS.find((value) => value === Number(event.target.value));
+								if (selected) setInterval(selected);
+							}}
+						>
+							{TASK_SCHEDULE_INTERVALS.map((value) => (
+								<option key={value} value={value}>
+									{formatCadenceInterval(value, t)}
+								</option>
+							))}
+						</select>
+					</label>
+				) : null}
+			</fieldset>
+			{nextInterval !== settings.interval ? (
+				<Button type="submit" size="sm" disabled={save.isPending}>
+					{t("Save repeat")}
+				</Button>
+			) : null}
+			{save.error ? (
+				<p className="text-sm text-destructive" role="alert">
+					{save.error.message}
+				</p>
+			) : null}
+		</form>
+	);
+};
 
 const TimingPreview = ({
 	timing,
@@ -79,6 +155,10 @@ const TimingForm = ({
 	const [previewing, setPreviewing] = useState(false);
 	const [confirmSkip, setConfirmSkip] = useState(false);
 	const [reminderChanged, setReminderChanged] = useState(false);
+	const initialRotation = details.series?.rotationMemberIds ?? null;
+	const [rotation, setRotation] = useState(initialRotation);
+	const initialOverride = details.occurrence?.assignment?.override ?? null;
+	const [override, setOverride] = useState(initialOverride);
 	const utils = trpc.useUtils();
 	const series = scope === "series";
 	const flexible = scope === "flexible";
@@ -91,8 +171,14 @@ const TimingForm = ({
 	const save = trpc.assignedTasks.saveTiming.useMutation({ onSuccess: onSaved, onError: failed });
 	const skip = trpc.assignedTasks.skipOccurrence.useMutation({ onSuccess: onSaved, onError: failed });
 	const canEditTiming = series || occurrence?.canEdit;
-	const canEdit = canEditTiming || flexible || occurrence?.canSetReminder;
+	const canReassign = scope === "occurrence" && occurrence?.assignment?.canReassign;
+	const canEditReminder = series || flexible || occurrence?.canSetReminder;
+	const validRotation = !series || !rotation || rotation.length >= 2;
+	const rotationChanged = series && JSON.stringify(rotation) !== JSON.stringify(initialRotation);
+	const reassigned = scope === "occurrence" && override?.memberId !== initialOverride?.memberId;
 	const pending = previewing || save.isPending || skip.isPending;
+	const canSubmit =
+		!pending && validRotation && (canEditTiming || (canReassign && reassigned) || (canEditReminder && reminderChanged));
 	const local = initial?.local ?? emptyTiming;
 	const previewTiming = preview ? preview.timing : initial?.timing;
 	const previewZone =
@@ -101,10 +187,14 @@ const TimingForm = ({
 			: (preview?.timeZone ?? zone);
 	const following = series ? (preview ? preview.following : details.series?.following) : details.following;
 	const reminder = series ? details.seriesReminder : (occurrence?.reminderInput ?? { mode: "OFF" as const });
+	const hasSeriesAssignee = rotation
+		? details.assignmentMembers.some((member) => rotation.includes(member.id))
+		: details.members.some((member) => member.userId === details.defaultAssigneeId);
+	const hasOccurrenceAssignee = reassigned && override ? override.memberId !== null : Boolean(occurrence?.assignedToId);
 
 	const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
-		if (pending || !canEdit) return;
+		if (!canSubmit) return;
 		const form = new FormData(event.currentTarget);
 		const field = (name: keyof TaskTimingInput) => String(form.get(name) ?? "") || null;
 		const interval = TASK_SCHEDULE_INTERVALS.find((value) => value === Number(form.get("interval")));
@@ -132,6 +222,8 @@ const TimingForm = ({
 			interval,
 			position: series ? details.series?.position : undefined,
 			reminder: reminderInput?.data,
+			rotationMemberIds: rotationChanged ? rotation : undefined,
+			occurrenceAssignee: reassigned ? override : undefined,
 		};
 		setError(null);
 		const submitter = (event.nativeEvent as SubmitEvent).submitter;
@@ -162,7 +254,30 @@ const TimingForm = ({
 					{t("The current target counts until the next cycle begins {{when}}.", { when: when(details.cadenceEndsAt) })}
 				</p>
 			) : null}
-			<fieldset className="grid gap-2" disabled={pending || !canEdit}>
+			{series || canReassign ? (
+				<fieldset disabled={pending}>
+					{series ? (
+						<SeriesAssigneeField
+							members={details.assignmentMembers}
+							defaultAssigneeId={details.defaultAssigneeId}
+							rotation={rotation}
+							onChange={(value) => {
+								setRotation(value);
+								setPreview(null);
+							}}
+						/>
+					) : occurrence?.assignment ? (
+						<OccurrenceAssigneeField
+							members={details.assignmentMembers}
+							assigneeId={occurrence.assignment.assigneeId}
+							initialOverride={initialOverride}
+							value={override}
+							onChange={setOverride}
+						/>
+					) : null}
+				</fieldset>
+			) : null}
+			<fieldset className="grid gap-2" disabled={pending || (!canEditTiming && !canEditReminder)}>
 				{series ? (
 					<label className="grid gap-1 text-sm">
 						{t("Repeats")}
@@ -179,8 +294,8 @@ const TimingForm = ({
 						</select>
 					</label>
 				) : null}
-				{!flexible && canEditTiming ? (
-					<>
+				{!flexible && (canEditTiming || canReassign) ? (
+					<fieldset className="grid gap-2" disabled={!canEditTiming}>
 						<label htmlFor={`${fieldId}-at`} className="grid gap-1 text-sm">
 							{t("At")}
 							<Input id={`${fieldId}-at`} name="at" type="datetime-local" defaultValue={local.at ?? ""} />
@@ -202,16 +317,19 @@ const TimingForm = ({
 								defaultValue={local.expires ?? ""}
 							/>
 						</label>
-					</>
+					</fieldset>
 				) : null}
-				<TaskReminderFields
-					initial={reminder}
-					scope={scope}
-					members={details.members}
-					isOpenTask={!(series ? details.seriesAssigneeId : occurrence?.assignedToId)}
-					canInherit={scope === "occurrence" && details.isScheduled}
-					onChange={() => setReminderChanged(true)}
-				/>
+				{canEditReminder ? (
+					<TaskReminderFields
+						initial={reminder}
+						scope={scope}
+						members={details.members}
+						isOpenTask={!(series ? hasSeriesAssignee : hasOccurrenceAssignee)}
+						requireRecipient={reminderChanged}
+						canInherit={scope === "occurrence" && details.isScheduled}
+						onChange={() => setReminderChanged(true)}
+					/>
+				) : null}
 			</fieldset>
 			<div aria-live="polite" className="space-y-2">
 				{previewTiming &&
@@ -241,23 +359,26 @@ const TimingForm = ({
 					</p>
 				) : null}
 			</div>
-			{canEdit ? (
+			{!canEditTiming && !flexible ? (
+				<p className="text-sm text-muted-foreground">
+					{details.completionRepeat.isGenerated
+						? t("This date follows the previous completion.")
+						: t("Timing is locked after a completion is recorded.")}
+				</p>
+			) : null}
+			{canEditTiming || canReassign || canEditReminder ? (
 				<div className="flex flex-wrap gap-2">
-					<Button type="submit" value="save" size="sm" disabled={pending || (!canEditTiming && !reminderChanged)}>
-						{flexible || !canEditTiming
-							? t("Save reminder")
-							: reminderChanged
-								? t("Save task details")
-								: t("Save timing")}
+					<Button type="submit" value="save" size="sm" disabled={!canSubmit}>
+						{rotationChanged || reassigned || (canReassign && !canEditTiming)
+							? t("Save changes")
+							: flexible || !canEditTiming
+								? t("Save reminder")
+								: reminderChanged
+									? t("Save task details")
+									: t("Save timing")}
 					</Button>
-					<Button
-						type="submit"
-						value="preview"
-						size="sm"
-						variant="outline"
-						disabled={pending || (!canEditTiming && !reminderChanged)}
-					>
-						{flexible || !canEditTiming ? t("Preview reminder") : t("Preview timing")}
+					<Button type="submit" value="preview" size="sm" variant="outline" disabled={!canSubmit}>
+						{flexible || (!canEditTiming && !reassigned) ? t("Preview reminder") : t("Preview timing")}
 					</Button>
 					{details.isScheduled && !series && canEditTiming && !confirmSkip ? (
 						<Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setConfirmSkip(true)}>
@@ -265,9 +386,7 @@ const TimingForm = ({
 						</Button>
 					) : null}
 				</div>
-			) : (
-				<p className="text-sm text-muted-foreground">{t("Timing is locked after a completion is recorded.")}</p>
-			)}
+			) : null}
 			{confirmSkip ? (
 				<div className="space-y-2 rounded-md border p-2">
 					<p className="text-sm">{t("Skip this occurrence?")}</p>
@@ -324,6 +443,7 @@ const TimingEditor = (props: Props & { details: Details; onSaved: () => void }) 
 				</fieldset>
 			) : null}
 			<TimingForm key={scope} {...props} scope={scope} />
+			{scope === "occurrence" ? <CompletionRepeatForm {...props} settings={details.completionRepeat} /> : null}
 		</>
 	);
 };

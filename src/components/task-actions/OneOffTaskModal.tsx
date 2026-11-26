@@ -3,6 +3,7 @@
 import { Loader2Icon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { PerformedAtField, usePerformedAtInput } from "@/components/PerformedAtField";
 import { BUCKET_WINDOW_SHORT } from "@/components/task-actions/utils";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -17,15 +18,17 @@ type OneOffTaskModalProps = {
 	open: boolean;
 	onClose: () => void;
 	defaultBucket: DurationKey;
+	timeZone: string;
 	disabled: boolean;
 	isPending: boolean;
-	onSubmit: (label: string, bucket: DurationKey) => Promise<boolean>;
+	onSubmit: (label: string, bucket: DurationKey, performedAt?: Date) => Promise<boolean>;
 };
 
 export const OneOffTaskModal = ({
 	open,
 	onClose,
 	defaultBucket,
+	timeZone,
 	disabled,
 	isPending,
 	onSubmit,
@@ -34,6 +37,8 @@ export const OneOffTaskModal = ({
 	const localizedBuckets = useMemo(() => getLocalizedDurationBuckets(t), [t]);
 	const [taskLabel, setTaskLabel] = useState("");
 	const [taskBucket, setTaskBucket] = useState<DurationKey>(defaultBucket);
+	const [logEarlier, setLogEarlier] = useState(false);
+	const { performedAt, fieldProps, reset: resetPerformedAt } = usePerformedAtInput(timeZone);
 	const [isMounted, setIsMounted] = useState(false);
 	const { isPending: isSubmitPending, run: runSubmit, reset: resetSubmit } = useAsyncAction();
 
@@ -41,9 +46,11 @@ export const OneOffTaskModal = ({
 		if (!open) {
 			setTaskLabel("");
 			setTaskBucket(defaultBucket);
+			setLogEarlier(false);
+			resetPerformedAt();
 			resetSubmit();
 		}
-	}, [open, defaultBucket, resetSubmit]);
+	}, [open, defaultBucket, resetPerformedAt, resetSubmit]);
 
 	useEffect(() => {
 		setIsMounted(true);
@@ -53,7 +60,7 @@ export const OneOffTaskModal = ({
 		return null;
 	}
 
-	const canSubmit = taskLabel.trim().length >= 2;
+	const canSubmit = taskLabel.trim().length >= 2 && (!logEarlier || Boolean(performedAt));
 	const modalDisabled = disabled || isSubmitPending;
 	const submitPending = isPending || isSubmitPending;
 
@@ -63,7 +70,7 @@ export const OneOffTaskModal = ({
 		}
 
 		await runSubmit(async () => {
-			const success = await onSubmit(taskLabel, taskBucket);
+			const success = await onSubmit(taskLabel, taskBucket, logEarlier ? (performedAt ?? undefined) : undefined);
 			if (success) {
 				onClose();
 			}
@@ -139,6 +146,16 @@ export const OneOffTaskModal = ({
 							})}
 						</div>
 					</div>
+					<label className="flex items-center gap-2 text-sm">
+						<input
+							type="checkbox"
+							checked={logEarlier}
+							onChange={(event) => setLogEarlier(event.target.checked)}
+							disabled={modalDisabled}
+						/>
+						{t("Did it earlier")}
+					</label>
+					{logEarlier ? <PerformedAtField {...fieldProps} disabled={modalDisabled} /> : null}
 					<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
 						<Button type="button" variant="outline" onClick={onClose} disabled={modalDisabled}>
 							{t("Cancel")}

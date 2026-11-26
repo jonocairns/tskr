@@ -7,6 +7,7 @@ import { applyUserPresetOrdering } from "@/lib/presetTaskOrdering";
 import { getVisiblePresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
 import { getRewardClaimAllowance } from "@/lib/rewardClaimLimits";
+import { taskPerformedAtWhere } from "@/lib/taskPerformedAt";
 import { DEFAULT_TIME_ZONE, getStartOfWeekInTimeZone, getTimeZoneDayNumber } from "@/lib/timeZones";
 import { refreshHouseholdTaskOccurrences } from "@/server/taskSchedules";
 
@@ -30,7 +31,11 @@ export const getHouseholdAssignedTasks = async (
 			householdId,
 			archivedAt: null,
 			...(manage
-				? { occurrenceScheduleId: null, OR: [{ status: "ACTIVE" }, { schedule: { isNot: null } }] }
+				? {
+						occurrenceScheduleId: null,
+						NOT: { completionRepeatNext: { is: { status: { not: "WAITING_FOR_COMPLETION" } } } },
+						OR: [{ status: "ACTIVE" }, { schedule: { isNot: null } }],
+					}
 				: {
 						status: "ACTIVE",
 						skippedAt: null,
@@ -42,15 +47,24 @@ export const getHouseholdAssignedTasks = async (
 		},
 		include: {
 			assignedTo: { select: { id: true, name: true, email: true } },
-			schedule: { select: { id: true } },
+			schedule: {
+				select: {
+					id: true,
+					versions: manage ? { orderBy: { firstPosition: "desc" }, take: 1, select: { rotation: true } } : false,
+				},
+			},
 			preset: { select: { id: true, label: true, bucket: true, showInQuickLog: true, createdById: true } },
 			logs: {
 				where: {
 					revertedAt: null,
 					status: { in: [LogStatus.PENDING, LogStatus.APPROVED] },
 				},
-				select: { createdAt: true, status: true, user: { select: { id: true, name: true, email: true } } },
-				orderBy: { createdAt: "asc" },
+				select: {
+					createdAt: true,
+					performedAt: true,
+					status: true,
+					user: { select: { id: true, name: true, email: true } },
+				},
 			},
 		},
 		orderBy: { assignedAt: "desc" },
@@ -220,7 +234,7 @@ export async function getDashboardData(userId: string, householdId: string) {
 			kind: { in: ["PRESET", "TIMED"] },
 			revertedAt: null,
 			status: { in: [LogStatus.PENDING, LogStatus.APPROVED] },
-			createdAt: { gte: getStartOfWeekInTimeZone(now, timeZone) },
+			...taskPerformedAtWhere({ gte: getStartOfWeekInTimeZone(now, timeZone) }),
 		},
 	});
 

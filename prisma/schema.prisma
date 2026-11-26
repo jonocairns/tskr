@@ -63,6 +63,7 @@ enum InviteStatus {
 enum AssignedTaskStatus {
   ACTIVE
   COMPLETED
+  WAITING_FOR_COMPLETION
 }
 
 model User {
@@ -91,6 +92,7 @@ model User {
   presetTasks       PresetTask[]
   presetTaskOrders  PresetTaskOrder[]
   assignedTasks     AssignedTask[] @relation("AssignedTo")
+  occurrenceAssigneeSnapshots TaskOccurrenceAssigneeSnapshot[]
   createdAssignedTasks AssignedTask[] @relation("AssignedBy")
   pushSubscriptions PushSubscription[]
   rewardClaimLimits RewardClaimLimit[]
@@ -325,6 +327,7 @@ model PointLog {
   preset          PresetTask?     @relation(fields: [presetId], references: [id], onDelete: SetNull)
   assignedTaskId  String?
   assignedTask    AssignedTask?   @relation(fields: [assignedTaskId], references: [id], onDelete: SetNull)
+  occurrenceAssigneeSnapshot TaskOccurrenceAssigneeSnapshot?
   durationMinutes Int?
   rewardCost      Int?
   status          LogStatus       @default(APPROVED)
@@ -337,6 +340,8 @@ model PointLog {
   revertedAt      DateTime?
   revertedById    String?
   revertedBy      User?           @relation("RevertedBy", fields: [revertedById], references: [id])
+  performedAt     DateTime?
+  completionRepeatDueAt DateTime?
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 
@@ -442,9 +447,14 @@ model AssignedTask {
   occurrenceSchedule     TaskSchedule? @relation("TaskOccurrences", fields: [occurrenceScheduleId], references: [id], onDelete: Cascade)
   schedulePosition       Int?
   occurrenceOverridden   Boolean            @default(false)
+  occurrenceAssigneeOverride Json?
   skippedAt              DateTime?
   schedule               TaskSchedule?      @relation("TaskScheduleSource")
   reminder               TaskReminder?
+  repeatAfterCompletion  Boolean            @default(false)
+  completionRepeatFromId String?            @unique
+  completionRepeatFrom   AssignedTask?      @relation("CompletionRepeat", fields: [completionRepeatFromId], references: [id], onDelete: SetNull)
+  completionRepeatNext   AssignedTask?      @relation("CompletionRepeat")
 
   @@unique([occurrenceScheduleId, schedulePosition])
 
@@ -504,6 +514,7 @@ model TaskScheduleVersion {
   atLocal        String?
   dueLocal       String?
   expiresLocal   String?
+  rotation       Json?
 
   @@id([scheduleId, firstPosition])
 }
@@ -581,4 +592,14 @@ model ScheduledPushDevice {
   status         ScheduledPushStatus
 
   @@id([deliveryId, subscriptionId])
+}
+
+// A reopened occurrence can change assignees without changing the owner shown for its earlier logs.
+model TaskOccurrenceAssigneeSnapshot {
+  logId        String   @id
+  log          PointLog @relation(fields: [logId], references: [id], onDelete: Cascade)
+  assignedToId String?
+  assignedTo   User?    @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  @@index([assignedToId])
 }

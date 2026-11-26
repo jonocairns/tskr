@@ -2,7 +2,7 @@ import { Temporal } from "@js-temporal/polyfill";
 import type { TaskScheduleVersion } from "@prisma/client";
 import { resolveTaskLocal, resolveTaskTiming, type TaskTimingInput, toTaskLocal } from "@/lib/taskTiming";
 
-export type TaskScheduleTemplate = Omit<TaskScheduleVersion, "scheduleId">;
+export type TaskScheduleTemplate = Omit<TaskScheduleVersion, "scheduleId" | "rotation">;
 
 const calendarIntervals = new Map([
 	[43200, 1],

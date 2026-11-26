@@ -9,7 +9,13 @@ import { getAssignedTaskEligibility } from "@/lib/assignedTasks";
 test("schedule upgrade keeps the flexible task's full history and leaves unrelated tables intact", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "tskr-schedule-upgrade-"));
 	const databaseUrl = `file:${join(directory, "test.db")}`;
-	const db = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url: databaseUrl }) });
+	const db = new PrismaClient({
+		adapter: new PrismaBetterSqlite3({ url: databaseUrl }),
+		omit: {
+			pointLog: { performedAt: true, completionRepeatDueAt: true },
+			assignedTask: { repeatAfterCompletion: true, completionRepeatFromId: true },
+		},
+	});
 	const migrations = "prisma/migrations";
 	const target = "20261125010000_task_schedules";
 	const unrelatedSchema = () => db.$queryRaw`
@@ -66,7 +72,20 @@ test("schedule upgrade keeps the flexible task's full history and leaves unrelat
 		await db.$disconnect();
 		cpSync(join(migrations, target), join(staged, target), { recursive: true });
 		deploy();
-		const task = await db.assignedTask.findUniqueOrThrow({ where: { id: "legacy" }, include: { logs: true } });
+		const task = await db.assignedTask.findUniqueOrThrow({
+			where: { id: "legacy" },
+			select: {
+				isRecurring: true,
+				cadenceIntervalMinutes: true,
+				cadenceTarget: true,
+				availableAt: true,
+				dueAt: true,
+				expiresAt: true,
+				occurrenceScheduleId: true,
+				cadenceEndsAt: true,
+				logs: true,
+			},
+		});
 		expect(task).toMatchObject({
 			availableAt: null,
 			dueAt: null,
@@ -84,6 +103,30 @@ test("schedule upgrade keeps the flexible task's full history and leaves unrelat
 			}),
 		).toMatchObject({ progress: 2, isActive: true });
 		expect(await unrelatedSchema()).toEqual(before);
+		expect(await db.$queryRaw`PRAGMA foreign_key_check`).toEqual([]);
+
+		// A calendar occurrence already assigned and logged before rotation keeps both links.
+		await db.$executeRaw`INSERT INTO "TaskSchedule" ("id", "sourceId") VALUES ('series', 'legacy')`;
+		await db.$executeRaw`INSERT INTO "TaskScheduleVersion" ("scheduleId", "firstPosition", "anchorPosition", "interval", "timeZone", "opensLocal")
+			VALUES ('series', 0, 0, 10080, 'Pacific/Auckland', '2026-11-25T18:00')`;
+		await db.$executeRaw`INSERT INTO "AssignedTask" ("id", "householdId", "presetId", "assignedToId", "cadenceTarget", "cadenceIntervalMinutes", "occurrenceScheduleId", "schedulePosition")
+			VALUES ('turn', 'home', 'preset', 'creator', 1, 10080, 'series', 0)`;
+		const occurrenceLog = await db.pointLog.create({
+			data: { householdId: "home", userId: "creator", assignedTaskId: "turn", description: "Vacuum", points: 3 },
+		});
+		const rotation = "20261125050000_task_rotation";
+		await db.$disconnect();
+		cpSync(join(migrations, rotation), join(staged, rotation), { recursive: true });
+		deploy();
+		expect(
+			await db.taskSchedule.findUniqueOrThrow({
+				where: { id: "series" },
+				include: { versions: true, occurrences: { include: { logs: true } } },
+			}),
+		).toMatchObject({
+			versions: [{ firstPosition: 0, rotation: null }],
+			occurrences: [{ id: "turn", assignedToId: "creator", occurrenceAssigneeOverride: null, logs: [occurrenceLog] }],
+		});
 		expect(await db.$queryRaw`PRAGMA foreign_key_check`).toEqual([]);
 	} finally {
 		await db.$disconnect();

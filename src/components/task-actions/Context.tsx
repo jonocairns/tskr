@@ -11,7 +11,7 @@ import { useTranslation } from "@/lib/i18nClient";
 import { DEFAULT_DURATION_BUCKET, type DurationKey, PRESET_TASKS } from "@/lib/points";
 import { trpc } from "@/lib/trpc/react";
 
-type PresetPayload = { presetKey?: string; presetId?: string };
+type PresetPayload = { presetKey?: string; presetId?: string; performedAt?: Date; assignedTaskId?: string | null };
 
 type TaskActionsContextValue = {
 	householdId: string;
@@ -92,6 +92,7 @@ export const TaskActionsProvider = ({
 		},
 		onError: (error) => {
 			if (error.data?.code === "BAD_REQUEST") {
+				utils.logs.lateQuickLogMatches.invalidate();
 				router.refresh();
 			}
 			toast({

@@ -7,7 +7,6 @@ import { PageHeader } from "@/components/PageHeader";
 import { PageShell } from "@/components/PageShell";
 import { QuickAddTask } from "@/components/QuickAddTask";
 import { RewardProgressBadge } from "@/components/RewardProgressBadge";
-import { TaskTimingDetails } from "@/components/TaskTimingDetails";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
 import { WeekViewRangeControls } from "@/components/WeekViewRangeControls";
 import { WeekViewTimeline } from "@/components/WeekViewTimeline";
@@ -247,22 +246,10 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 							</section>
 						) : null}
 						<QuickAddTask householdId={householdId} suggestions={taskSuggestions} />
-						{todoData?.hiddenOwnTasks.length ? (
-							<details className="space-y-2 text-sm">
-								<summary className="w-fit cursor-pointer font-medium">{t("My scheduled tasks")}</summary>
-								<ul>
-									{todoData.hiddenOwnTasks.map((task) => (
-										<li key={task.id} className="flex flex-wrap items-center gap-2">
-											{task.label}
-											<TaskTimingDetails householdId={householdId} {...task} {...settings} />
-										</li>
-									))}
-								</ul>
-							</details>
-						) : null}
 						<AssignedTaskTable
 							householdId={householdId}
 							entries={todoData?.entries ?? []}
+							hiddenOwnTasks={todoData?.hiddenOwnTasks}
 							canSaveToQuickLog={canSaveToQuickLog}
 							showTimingDetails
 							mineLabel={

@@ -8,7 +8,10 @@ import { PrismaClient } from "@prisma/client";
 test("Quick log archive migration preserves tasks, orders, logs and unrelated schema", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "tskr-archive-upgrade-"));
 	const databaseUrl = `file:${join(directory, "test.db")}`;
-	const db = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url: databaseUrl }) });
+	const db = new PrismaClient({
+		adapter: new PrismaBetterSqlite3({ url: databaseUrl }),
+		omit: { pointLog: { performedAt: true, completionRepeatDueAt: true } },
+	});
 	const migration = readdirSync("prisma/migrations").find((name) => name.endsWith("_archive_preset_tasks"));
 	if (!migration) throw new Error("Archive migration missing");
 	const deploy = (config?: string) =>

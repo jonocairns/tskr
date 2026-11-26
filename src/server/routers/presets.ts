@@ -144,6 +144,7 @@ export const presetsRouter = router({
 				presetId: input.id,
 				status: "ACTIVE",
 				archivedAt: null,
+				NOT: { completionRepeatNext: { is: { status: { not: "WAITING_FOR_COMPLETION" } } } },
 				preset: getVisiblePresetWhere(ctx.household.id, ctx.session.user.id),
 			},
 			select: {
