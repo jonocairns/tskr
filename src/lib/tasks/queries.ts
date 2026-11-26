@@ -1,6 +1,11 @@
 import "server-only";
 
-import { computeAssignedTaskState, getAssignedTaskPeriodBounds, isAssignedTaskInWindow } from "@/lib/assignedTasks";
+import {
+	computeAssignedTaskState,
+	getAssignedTaskEligibility,
+	getAssignedTaskPeriodBounds,
+	isAssignedTaskInWindow,
+} from "@/lib/assignedTasks";
 import { buildAssignedTaskEntries, getTaskTimingRefreshAt } from "@/lib/dashboard/assigned";
 import { mapPresetSummaries } from "@/lib/dashboard/presets";
 import { getHouseholdAssignedTasks } from "@/lib/dashboard/queries";
@@ -8,6 +13,7 @@ import { applyUserPresetOrdering } from "@/lib/presetTaskOrdering";
 import { getSharedPresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
 import { getTaskReminderLogicalKey, TASK_REMINDER_KIND } from "@/lib/taskReminders";
+import { readTaskRotation } from "@/server/taskRotations";
 
 export const getTaskSuggestions = (householdId: string, db: Pick<typeof prisma, "presetTask"> = prisma) =>
 	db.presetTask.findMany({
@@ -88,7 +94,20 @@ export const getTasksTodoPageData = async ({
 					(task.availableAt || task.expiresAt) &&
 					!isAssignedTaskInWindow(task, now),
 			)
-			.map((task) => ({ id: task.id, label: task.preset.label })),
+			.map((task) => ({
+				id: task.id,
+				label: task.preset.label,
+				canLogEarlier: Boolean(
+					task.expiresAt &&
+						task.expiresAt <= now &&
+						getAssignedTaskEligibility({
+							task,
+							logs: task.logs,
+							now: new Date(task.expiresAt.getTime() - 1),
+							timeZone,
+						}).isActive,
+				),
+			})),
 	};
 };
 
@@ -144,6 +163,9 @@ export const getTasksManageData = async ({
 		presetId: task.presetId,
 		presetLabel: task.preset.label,
 		isScheduled: Boolean(task.schedule),
+		isRotating: Boolean(task.schedule?.versions?.[0] && readTaskRotation(task.schedule.versions[0])),
+		repeatAfterCompletion: task.repeatAfterCompletion,
+		isCompletionOccurrence: Boolean(task.completionRepeatFromId),
 		legacyCadenceEnded: Boolean(task.cadenceEndsAt && task.cadenceEndsAt <= now),
 		assigneeId: task.assignedTo?.id ?? null,
 		assigneeName: task.assignedTo?.name ?? null,

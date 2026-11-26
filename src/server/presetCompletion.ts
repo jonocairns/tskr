@@ -7,10 +7,57 @@ import { DURATION_KEYS, type DurationKey, getBucketPoints } from "@/lib/points";
 import type { prisma } from "@/lib/prisma";
 import { broadcastPush, isPushConfigured } from "@/lib/push";
 import { getAssignedTaskStatus } from "@/server/assignedTaskState";
+import { reconcileCompletionRepeat } from "@/server/completionRepeats";
 
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type CompletionPreset = Pick<PresetTask, "id" | "label" | "bucket" | "approvalOverride">;
-type CompletionTask = Pick<AssignedTask, "id" | "isRecurring" | "cadenceTarget">;
+
+export const getCompletionTime = (performedAt?: Date) => {
+	const submittedAt = new Date();
+	if (performedAt && performedAt >= submittedAt) {
+		throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a time in the past." });
+	}
+	return { submittedAt, performedAt, at: performedAt ?? submittedAt };
+};
+
+export const findTaskCompletionCandidates = (
+	tx: TransactionClient,
+	{
+		householdId,
+		presetId,
+		at,
+		occurrenceScheduleId,
+		taskIds,
+	}: {
+		householdId: string;
+		presetId: string;
+		at: Date;
+		occurrenceScheduleId?: string;
+		taskIds?: string[];
+	},
+) =>
+	tx.assignedTask.findMany({
+		where: {
+			id: taskIds ? { in: taskIds } : undefined,
+			householdId,
+			presetId,
+			occurrenceScheduleId,
+			status: "ACTIVE",
+			archivedAt: null,
+			skippedAt: null,
+			assignedAt: { lte: at },
+			AND: [
+				{ OR: [{ availableAt: null }, { availableAt: { lte: at } }] },
+				{ OR: [{ expiresAt: null }, { expiresAt: { gt: at } }] },
+				{ OR: [{ cadenceEndsAt: null }, { cadenceEndsAt: { gt: at } }] },
+			],
+		},
+		include: {
+			assignedTo: { select: { name: true, email: true } },
+			household: { select: { timeZone: true } },
+		},
+		orderBy: [{ assignedAt: "asc" }, { id: "asc" }],
+	});
 
 export const writePresetCompletion = async (
 	tx: TransactionClient,
@@ -19,14 +66,16 @@ export const writePresetCompletion = async (
 		userId,
 		preset,
 		task,
-		at,
+		submittedAt,
+		performedAt,
 		description,
 	}: {
 		householdId: string;
 		userId: string;
 		preset: CompletionPreset;
-		task: CompletionTask | null;
-		at: Date;
+		task: AssignedTask | null;
+		submittedAt: Date;
+		performedAt?: Date;
 		description?: string;
 	},
 ) => {
@@ -50,7 +99,8 @@ export const writePresetCompletion = async (
 			presetId: preset.id,
 			status,
 			assignedTaskId: task?.id ?? null,
-			createdAt: at,
+			createdAt: submittedAt,
+			performedAt,
 		},
 	});
 	if (task && !task.isRecurring && status === "APPROVED") {
@@ -59,6 +109,7 @@ export const writePresetCompletion = async (
 			data: { status: await getAssignedTaskStatus(tx, task, householdId) },
 		});
 	}
+	if (task) await reconcileCompletionRepeat(tx, task);
 	return entry;
 };
 

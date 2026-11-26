@@ -12,6 +12,7 @@ export const TaskReminderFields = ({
 	scope,
 	members,
 	isOpenTask,
+	requireRecipient,
 	canInherit,
 	onChange,
 }: {
@@ -19,6 +20,7 @@ export const TaskReminderFields = ({
 	scope: "occurrence" | "series" | "flexible";
 	members: Array<{ id: string; user: { name: string | null; email: string | null } }>;
 	isOpenTask: boolean;
+	requireRecipient: boolean;
 	canInherit: boolean;
 	onChange: () => void;
 }) => {
@@ -101,7 +103,7 @@ export const TaskReminderFields = ({
 					<select
 						name="reminderRecipient"
 						className={selectClass}
-						required
+						required={requireRecipient}
 						defaultValue={"openRecipientMemberId" in initial ? (initial.openRecipientMemberId ?? "") : ""}
 					>
 						<option value="">{t("Choose a member")}</option>

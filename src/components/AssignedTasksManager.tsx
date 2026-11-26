@@ -53,6 +53,9 @@ type AssignedTaskRow = {
 	cadenceIntervalMinutes: number;
 	isRecurring: boolean;
 	isScheduled?: boolean;
+	isRotating?: boolean;
+	repeatAfterCompletion?: boolean;
+	isCompletionOccurrence?: boolean;
 	legacyCadenceEnded?: boolean;
 	assignedAt: string;
 	progress: { completed: number; target: number; isRecurring: boolean };
@@ -77,6 +80,9 @@ const pickDraftFields = (task: AssignedTaskRow): DraftFields => ({
 	cadenceIntervalMinutes: task.cadenceIntervalMinutes,
 	cadenceTarget: task.cadenceTarget,
 });
+
+const hasTimingManagedRepeat = (task: AssignedTaskRow) =>
+	task.isScheduled || task.repeatAfterCompletion || task.isCompletionOccurrence;
 
 // Desktop and mobile layouts both render; only one is displayed at a time.
 const findVisible = (selector: string) =>
@@ -161,7 +167,7 @@ export const AssignedTasksManager = ({
 	const savedById = useMemo(() => new Map(savedTasks.map((task) => [task.id, task])), [savedTasks]);
 	const isCadenceDirty = (task: AssignedTaskRow) => {
 		const saved = savedById.get(task.id);
-		if (!saved || task.isScheduled) {
+		if (!saved || hasTimingManagedRepeat(task)) {
 			return false;
 		}
 		if (saved.isRecurring !== task.isRecurring) {
@@ -210,7 +216,7 @@ export const AssignedTasksManager = ({
 	// Filter on the saved assignee, so reassigning a row doesn't hide it before it is saved.
 	const matchesFilter = (task: AssignedTaskRow) =>
 		assigneeFilter === ASSIGNEE_ALL_VALUE ||
-		((savedById.get(task.id) ?? task).assigneeId ?? UNASSIGNED_VALUE) === assigneeFilter;
+		(!task.isRotating && ((savedById.get(task.id) ?? task).assigneeId ?? UNASSIGNED_VALUE) === assigneeFilter);
 	// A row saved out of the current filter stays until the user is done with it: no "Saved" confirmation is
 	// showing for it, focus isn't in it (popups and dialogs it opened count as inside), it has no new unsaved
 	// edits, and the last click wasn't on it. Several rows can be retained at once; they are released together
@@ -402,11 +408,15 @@ export const AssignedTasksManager = ({
 			router.refresh();
 		},
 		onError: (error) => {
+			const superseded = error.data?.code === "CONFLICT";
 			toast({
 				title: t("Unable to update task"),
-				description: error.message ?? t("Please try again."),
+				description: superseded
+					? t("This task advanced to its next occurrence. Change the assignee on the current task.")
+					: (error.message ?? t("Please try again.")),
 				variant: "destructive",
 			});
+			if (superseded) router.refresh();
 		},
 	});
 
@@ -448,7 +458,7 @@ export const AssignedTasksManager = ({
 		updateMutation.mutate({
 			householdId,
 			id: taskId,
-			...(task.isScheduled ? {} : { cadenceTarget, cadenceIntervalMinutes, isRecurring: task.isRecurring }),
+			...(hasTimingManagedRepeat(task) ? {} : { cadenceTarget, cadenceIntervalMinutes, isRecurring: task.isRecurring }),
 			assigneeId: task.assigneeId,
 		});
 	};
@@ -501,35 +511,38 @@ export const AssignedTasksManager = ({
 			? "animate-row-highlight motion-reduce:animate-none motion-reduce:bg-emerald-500/10 motion-reduce:shadow-[inset_3px_0_0_oklch(69.6%_0.17_162.48)]"
 			: undefined;
 
-	const renderAssignee = (task: AssignedTaskRow, id?: string) => (
-		<Select
-			value={task.assigneeId ?? UNASSIGNED_VALUE}
-			onValueChange={(value) => {
-				// A draft like the cadence fields, saved with the row so neither edit discards the other.
-				const member = members.find((item) => item.id === value);
-				updateTask(task.id, {
-					assigneeId: member?.id ?? null,
-					assigneeName: member?.name ?? null,
-					assigneeEmail: member?.email ?? null,
-				});
-			}}
-			disabled={isPending}
-		>
-			<SelectTrigger id={id} aria-label={id ? undefined : t("Assignee for {{task}}", { task: task.presetLabel })}>
-				<SelectValue>
-					{task.assigneeId === null ? t("Open") : (task.assigneeName ?? task.assigneeEmail ?? t("Unknown"))}
-				</SelectValue>
-			</SelectTrigger>
-			<SelectContent>
-				<SelectItem value={UNASSIGNED_VALUE}>{t("Open")}</SelectItem>
-				{members.map((member) => (
-					<SelectItem key={member.id} value={member.id}>
-						{member.name ?? member.email ?? t("Unknown")}
-					</SelectItem>
-				))}
-			</SelectContent>
-		</Select>
-	);
+	const renderAssignee = (task: AssignedTaskRow, id?: string) =>
+		task.isRotating ? (
+			<span className="text-sm">{t("Rotate assignees")}</span>
+		) : (
+			<Select
+				value={task.assigneeId ?? UNASSIGNED_VALUE}
+				onValueChange={(value) => {
+					// A draft like the cadence fields, saved with the row so neither edit discards the other.
+					const member = members.find((item) => item.id === value);
+					updateTask(task.id, {
+						assigneeId: member?.id ?? null,
+						assigneeName: member?.name ?? null,
+						assigneeEmail: member?.email ?? null,
+					});
+				}}
+				disabled={isPending}
+			>
+				<SelectTrigger id={id} aria-label={id ? undefined : t("Assignee for {{task}}", { task: task.presetLabel })}>
+					<SelectValue>
+						{task.assigneeId === null ? t("Open") : (task.assigneeName ?? task.assigneeEmail ?? t("Unknown"))}
+					</SelectValue>
+				</SelectTrigger>
+				<SelectContent>
+					<SelectItem value={UNASSIGNED_VALUE}>{t("Open")}</SelectItem>
+					{members.map((member) => (
+						<SelectItem key={member.id} value={member.id}>
+							{member.name ?? member.email ?? t("Unknown")}
+						</SelectItem>
+					))}
+				</SelectContent>
+			</Select>
+		);
 
 	const renderTimingDetails = (task: AssignedTaskRow) =>
 		timingFormats ? (
@@ -539,6 +552,14 @@ export const AssignedTasksManager = ({
 	const renderRepeats = (task: AssignedTaskRow, id?: string) =>
 		task.isScheduled ? (
 			<span className="text-sm">{t("Calendar schedule")}</span>
+		) : task.repeatAfterCompletion || task.isCompletionOccurrence ? (
+			<span className="text-sm">
+				{task.repeatAfterCompletion
+					? t("After completion · {{interval}}", {
+							interval: formatCadenceOption(String(task.cadenceIntervalMinutes), t),
+						})
+					: t("Does not repeat")}
+			</span>
 		) : (
 			<Select
 				value={task.isRecurring ? String(task.cadenceIntervalMinutes) : CADENCE_NONE_VALUE}

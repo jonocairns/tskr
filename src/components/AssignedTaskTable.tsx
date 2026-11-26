@@ -1,8 +1,10 @@
 "use client";
 
-import { CheckIcon } from "lucide-react";
+import { skipToken } from "@tanstack/react-query";
+import { CheckIcon, ClockIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { PerformedAtField, usePerformedAtInput } from "@/components/PerformedAtField";
 import { SaveToQuickLogButton } from "@/components/SaveToQuickLogButton";
 import { TaskTimingDetails } from "@/components/TaskTimingDetails";
 import {
@@ -22,6 +24,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { LOG_UNDO_DURATION_MS, useLogUndo } from "@/hooks/useLogUndo";
 import { useRelativeWhen } from "@/hooks/useRelativeWhen";
 import { useToast } from "@/hooks/useToast";
+import { getErrorMessage } from "@/lib/appErrors";
 import { formatCadenceInterval, getBucketLabels } from "@/lib/assignedTasksCadence";
 import { type DateFormat, formatDateTime, type TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
@@ -65,7 +68,10 @@ type Props = {
 	mineLabel?: string;
 	canSaveToQuickLog?: boolean;
 	showTimingDetails?: boolean;
+	hiddenOwnTasks?: { id: string; label: string; canLogEarlier: boolean }[];
 };
+
+type LateEntry = Pick<AssignedTaskEntry, "id" | "label">;
 
 export const AssignedTaskTable = ({
 	householdId,
@@ -77,6 +83,7 @@ export const AssignedTaskTable = ({
 	mineLabel,
 	canSaveToQuickLog = false,
 	showTimingDetails = false,
+	hiddenOwnTasks = [],
 }: Props) => {
 	const router = useRouter();
 	const { toast } = useToast();
@@ -85,6 +92,13 @@ export const AssignedTaskTable = ({
 	// Keep the last entry rendered while the dialog animates closed.
 	const [confirmEntry, setConfirmEntry] = useState<AssignedTaskEntry | null>(null);
 	const [confirmOpen, setConfirmOpen] = useState(false);
+	const [lateEntry, setLateEntry] = useState<LateEntry | null>(null);
+	const { performedAt, fieldProps, reset: resetPerformedAt } = usePerformedAtInput(timeZone);
+	const lateInput = lateEntry && performedAt ? { householdId, id: lateEntry.id, performedAt } : null;
+	const latePreview = trpc.assignedTasks.previewLateCompletion.useQuery(lateInput ?? skipToken, {
+		retry: false,
+		staleTime: 0,
+	});
 	const bucketLabels = getBucketLabels(t);
 	const formatWhen = useRelativeWhen({ timeZone, dateFormat, timeFormat });
 	const [isMobile, setIsMobile] = useState(false);
@@ -98,6 +112,7 @@ export const AssignedTaskTable = ({
 
 	const completeMutation = trpc.assignedTasks.complete.useMutation({
 		onSuccess: (result) => {
+			setLateEntry(null);
 			const isPendingApproval = result.entry.status === "PENDING";
 			toast({
 				title: isPendingApproval ? t("Submitted for approval") : t("Task completed"),
@@ -110,13 +125,15 @@ export const AssignedTaskTable = ({
 			});
 			router.refresh();
 		},
-		onError: (error) => {
-			toast({
-				title: t("Unable to complete task"),
-				description: error.message ?? t("Please try again."),
-				variant: "destructive",
-			});
-			if (error.data?.code === "BAD_REQUEST") router.refresh();
+		onError: (error, input) => {
+			if (!input?.performedAt) {
+				toast({
+					title: t("Unable to complete task"),
+					description: error.message ?? t("Please try again."),
+					variant: "destructive",
+				});
+				if (error.data?.code === "BAD_REQUEST") router.refresh();
+			}
 		},
 	});
 
@@ -124,7 +141,16 @@ export const AssignedTaskTable = ({
 		completeMutation.mutate({ householdId, id: taskId });
 	};
 
+	const openLateDialog = (entry: LateEntry) => {
+		completeMutation.reset();
+		resetPerformedAt();
+		setLateEntry(entry);
+	};
+
 	const isPending = completeMutation.isPending;
+	const lateError = completeMutation.error ?? latePreview.error;
+	const lateTarget =
+		lateInput && latePreview.isSuccess && !latePreview.isFetching && !lateError ? latePreview.data : null;
 
 	const renderEntries = (groupEntries: AssignedTaskEntry[]) => (
 		// Fixed widths keep every group's columns aligned; the task column takes what is left.
@@ -135,7 +161,7 @@ export const AssignedTaskTable = ({
 					<TableHead className="w-20 text-right sm:hidden">{t("Progress")}</TableHead>
 					<TableHead className="hidden w-32 sm:table-cell lg:w-40">{t("Progress")}</TableHead>
 					<TableHead className="hidden w-48 sm:table-cell lg:w-56">{t("Cadence")}</TableHead>
-					<TableHead className="w-16 text-right sm:w-36">{t("Actions")}</TableHead>
+					<TableHead className="w-24 text-right sm:w-40">{t("Actions")}</TableHead>
 				</TableRow>
 			</TableHeader>
 			<TableBody>
@@ -231,7 +257,19 @@ export const AssignedTaskTable = ({
 									</span>
 								</div>
 							</TableCell>
-							<TableCell className="text-right">
+							<TableCell className="whitespace-nowrap text-right">
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon"
+									className="size-8"
+									disabled={isPending}
+									title={t("Did it earlier")}
+									aria-label={t("Did {{task}} earlier", { task: entry.label })}
+									onClick={() => openLateDialog(entry)}
+								>
+									<ClockIcon />
+								</Button>
 								{entry.state === "available" ? (
 									<Button
 										type="button"
@@ -266,6 +304,32 @@ export const AssignedTaskTable = ({
 
 	return (
 		<div className="space-y-4">
+			{hiddenOwnTasks.length ? (
+				<details className="space-y-2 text-sm">
+					<summary className="w-fit cursor-pointer font-medium">{t("My scheduled tasks")}</summary>
+					<ul>
+						{hiddenOwnTasks.map(({ id, label, canLogEarlier }) => (
+							<li key={id} className="flex flex-wrap items-center gap-2">
+								{label}
+								<TaskTimingDetails {...{ householdId, id, label, dateFormat, timeFormat }} />
+								{canLogEarlier ? (
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										disabled={isPending}
+										aria-label={t("Did {{task}} earlier", { task: label })}
+										onClick={() => openLateDialog({ id, label })}
+									>
+										<ClockIcon />
+										{t("Did it earlier")}
+									</Button>
+								) : null}
+							</li>
+						))}
+					</ul>
+				</details>
+			) : null}
 			{entries.length === 0 ? (
 				<p className="text-sm text-muted-foreground">{t("No tasks to do right now.")}</p>
 			) : (
@@ -307,6 +371,85 @@ export const AssignedTaskTable = ({
 							{t("Complete")}
 						</AlertDialogAction>
 					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+			<AlertDialog
+				open={Boolean(lateEntry)}
+				onOpenChange={(open) => {
+					if (!open && !isPending) setLateEntry(null);
+				}}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>{t("Did it earlier")}</AlertDialogTitle>
+						<AlertDialogDescription>{lateEntry?.label}</AlertDialogDescription>
+					</AlertDialogHeader>
+					<form
+						className="space-y-4"
+						onSubmit={(event) => {
+							event.preventDefault();
+							if (lateInput && lateTarget && !isPending) {
+								const { id, assigneeId, displayAt } = lateTarget;
+								completeMutation.mutate({ ...lateInput, expectedTarget: { id, assigneeId, displayAt } });
+							}
+						}}
+					>
+						<PerformedAtField
+							{...fieldProps}
+							disabled={isPending}
+							onChange={(value) => {
+								completeMutation.reset();
+								fieldProps.onChange(value);
+							}}
+						/>
+						{lateInput && latePreview.isFetching ? (
+							<p role="status" className="text-sm text-muted-foreground">
+								{t("Finding matching task…")}
+							</p>
+						) : null}
+						{lateInput && lateTarget ? (
+							<div role="status" className="rounded-md border border-border p-3 text-sm">
+								<p className="font-medium">
+									{t("Counts towards {{date}}", {
+										date: formatDateTime(lateTarget.displayAt ?? lateInput.performedAt, {
+											timeZone,
+											dateFormat,
+											timeFormat,
+										}),
+									})}
+								</p>
+								<p className="text-muted-foreground">
+									{lateTarget.assigneeId
+										? t("Assigned to {{name}}", { name: lateTarget.assigneeName ?? t("Unknown") })
+										: t("Open")}
+								</p>
+							</div>
+						) : null}
+						{lateError ? (
+							<p role="alert" className="text-sm text-destructive">
+								{getErrorMessage(lateError, t)}
+							</p>
+						) : null}
+						<AlertDialogFooter>
+							<AlertDialogCancel disabled={isPending}>{t("Cancel")}</AlertDialogCancel>
+							{lateInput && lateError ? (
+								<Button
+									type="button"
+									variant="secondary"
+									disabled={isPending || latePreview.isFetching}
+									onClick={() => {
+										completeMutation.reset();
+										void latePreview.refetch();
+									}}
+								>
+									{t("Refresh match")}
+								</Button>
+							) : null}
+							<Button type="submit" disabled={!lateTarget || isPending}>
+								{t("Complete")}
+							</Button>
+						</AlertDialogFooter>
+					</form>
 				</AlertDialogContent>
 			</AlertDialog>
 		</div>

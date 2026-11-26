@@ -1,5 +1,6 @@
 import "server-only";
 
+import { Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
@@ -11,18 +12,21 @@ import {
 } from "@/lib/presetInput";
 import { createPresetWithOrdering } from "@/lib/presetTaskOrderManagement";
 import { prisma } from "@/lib/prisma";
+import { performedAtSchema } from "@/lib/taskPerformedAt";
 import { reminderInputSchema } from "@/lib/taskReminders";
 import { taskScheduleIntervalSchema, taskTimingSchema } from "@/lib/taskTiming";
-import { DEFAULT_TIME_ZONE } from "@/lib/timeZones";
+import { resolveAssignedTaskCompletion } from "@/server/assignedTaskCompletion";
 import {
 	assertHouseholdAssignee,
 	createOneOffFromSharedPreset,
 	createPersonalOneOff,
 	requireSharedTaskPreset,
 } from "@/server/assignedTaskCreation";
-import { ensureAssignedTaskCapacity, getAssignedTaskStatus, lockAssignedTask } from "@/server/assignedTaskState";
+import { getAssignedTaskStatus, lockAssignedTask } from "@/server/assignedTaskState";
+import { archiveCompletionRepeat, saveCompletionRepeat } from "@/server/completionRepeats";
 import { mcpTaskCredentialsRouter } from "@/server/mcpTaskCredentials";
 import { notifyTaskCompleted, writePresetCompletion } from "@/server/presetCompletion";
+import { occurrenceAssigneeSchema, readTaskRotation, rotationMemberIdsSchema } from "@/server/taskRotations";
 import { previewTaskTiming, readTaskTimingDetails, saveTaskTiming, skipTaskOccurrence } from "@/server/taskSchedules";
 import { approverProcedure, householdProcedure, router } from "@/server/trpc";
 
@@ -75,18 +79,39 @@ const completeAssignedTaskSchema = z.object({
 	id: z.string(),
 });
 
+const lateCompletionSchema = completeAssignedTaskSchema.extend({ performedAt: performedAtSchema });
+const getLateCompletionDisplayAt = (task: { intendedAt: Date | null; dueAt: Date | null; availableAt: Date | null }) =>
+	task.intendedAt ?? task.dueAt ?? task.availableAt;
+const completeAtSchema = z.union([
+	completeAssignedTaskSchema.extend({
+		performedAt: z.undefined().optional(),
+		expectedTarget: z.undefined().optional(),
+	}),
+	lateCompletionSchema.extend({
+		expectedTarget: z.object({ id: z.string(), assigneeId: z.string().nullable(), displayAt: z.date().nullable() }),
+	}),
+]);
+
 const deleteAssignedTaskSchema = z.object({
 	householdId: z.string().min(1),
 	id: z.string(),
 });
 
-const taskTimingEditSchema = completeAssignedTaskSchema.extend({
-	scope: z.enum(["occurrence", "series", "flexible"]),
-	timing: taskTimingSchema,
-	interval: taskScheduleIntervalSchema.optional(),
-	position: z.number().int().nonnegative().optional(),
-	reminder: reminderInputSchema.optional(),
-});
+const taskTimingEditSchema = completeAssignedTaskSchema
+	.extend({
+		scope: z.enum(["occurrence", "series", "flexible"]),
+		timing: taskTimingSchema,
+		interval: taskScheduleIntervalSchema.optional(),
+		position: z.number().int().nonnegative().optional(),
+		reminder: reminderInputSchema.optional(),
+		rotationMemberIds: rotationMemberIdsSchema.nullish(),
+		occurrenceAssignee: occurrenceAssigneeSchema.nullish(),
+	})
+	.refine(
+		(input) =>
+			(input.occurrenceAssignee === undefined || input.scope === "occurrence") &&
+			(input.rotationMemberIds === undefined || input.scope === "series"),
+	);
 
 const getTimingActor = (ctx: { session: { user: { id: string } }; household: { membership: { role: string } } }) => ({
 	userId: ctx.session.user.id,
@@ -123,6 +148,9 @@ export const assignedTasksRouter = router({
 	saveTiming: householdProcedure(taskTimingEditSchema).mutation(({ ctx, input }) =>
 		saveTaskTiming({ ...input, actor: getTimingActor(ctx), edit: input }),
 	),
+	saveCompletionRepeat: approverProcedure(
+		completeAssignedTaskSchema.extend({ interval: taskScheduleIntervalSchema.nullable() }),
+	).mutation(({ input }) => saveCompletionRepeat(input)),
 	skipOccurrence: approverProcedure(completeAssignedTaskSchema).mutation(({ ctx, input }) =>
 		skipTaskOccurrence({ ...input, actor: getTimingActor(ctx) }),
 	),
@@ -206,7 +234,18 @@ export const assignedTasksRouter = router({
 			await lockAssignedTask(tx, id, householdId);
 			const task = await tx.assignedTask.findFirst({
 				where: { id, householdId, archivedAt: null },
-				include: { schedule: { select: { id: true } } },
+				include: {
+					schedule: {
+						select: {
+							id: true,
+							versions: {
+								orderBy: { firstPosition: "desc" },
+								select: { firstPosition: true, rotation: true },
+							},
+						},
+					},
+					completionRepeatNext: { select: { status: true, archivedAt: true } },
+				},
 			});
 			if (!task) {
 				throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
@@ -215,8 +254,33 @@ export const assignedTasksRouter = router({
 			if (task.occurrenceScheduleId) {
 				throw new TRPCError({ code: "BAD_REQUEST", message: "Use task details to edit this occurrence" });
 			}
-			if (task.schedule) {
+			if (task.status === "WAITING_FOR_COMPLETION") {
+				throw new TRPCError({ code: "BAD_REQUEST", message: "Task is not active" });
+			}
+			const successor = task.completionRepeatNext;
+			if (successor && !successor.archivedAt && successor.status !== "WAITING_FOR_COMPLETION") {
+				throw new TRPCError({ code: "CONFLICT", message: "The task advanced to its next occurrence" });
+			}
+			if (task.repeatAfterCompletion || task.completionRepeatFromId) {
 				if (
+					input.isRecurring !== undefined ||
+					input.cadenceTarget !== undefined ||
+					input.cadenceIntervalMinutes !== undefined
+				) {
+					throw new TRPCError({ code: "BAD_REQUEST", message: "Use task details to change when this task repeats" });
+				}
+				const assignedTask = await tx.assignedTask.update({ where: { id }, data: { assignedToId: input.assigneeId } });
+				await tx.assignedTask.updateMany({
+					where: { completionRepeatFromId: id, status: "WAITING_FOR_COMPLETION" },
+					data: { assignedToId: input.assigneeId },
+				});
+				return { assignedTask };
+			}
+			if (task.schedule) {
+				const { versions } = task.schedule;
+				const latestRotation = versions.findIndex(readTaskRotation);
+				if (
+					latestRotation === 0 ||
 					input.isRecurring !== undefined ||
 					input.cadenceTarget !== undefined ||
 					input.cadenceIntervalMinutes !== undefined
@@ -231,8 +295,11 @@ export const assignedTasksRouter = router({
 					where: {
 						occurrenceScheduleId: task.schedule.id,
 						availableAt: { gt: new Date() },
+						// Preserve moved occurrences that still belong to an earlier rotating version.
+						schedulePosition: latestRotation > 0 ? { gte: versions[latestRotation - 1].firstPosition } : undefined,
 						archivedAt: null,
 						skippedAt: null,
+						occurrenceAssigneeOverride: { equals: Prisma.DbNull },
 						logs: { none: {} },
 					},
 					data: { assignedToId: input.assigneeId },
@@ -273,7 +340,13 @@ export const assignedTasksRouter = router({
 			await lockAssignedTask(tx, id, householdId);
 			const task = await tx.assignedTask.findFirst({
 				where: { id, householdId, archivedAt: null },
-				select: { id: true, occurrenceScheduleId: true, schedule: { select: { id: true } } },
+				select: {
+					id: true,
+					occurrenceScheduleId: true,
+					schedule: { select: { id: true } },
+					completionRepeatFromId: true,
+					completionRepeatNext: { select: { id: true } },
+				},
 			});
 			if (!task) {
 				throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
@@ -282,6 +355,10 @@ export const assignedTasksRouter = router({
 				throw new TRPCError({ code: "BAD_REQUEST", message: "Use task details to skip this occurrence" });
 			}
 			const archivedAt = new Date();
+			if (task.completionRepeatFromId || task.completionRepeatNext) {
+				await archiveCompletionRepeat(tx, id, archivedAt);
+				return { ok: true };
+			}
 			await tx.assignedTask.update({ where: { id }, data: { archivedAt } });
 			if (task.schedule) {
 				await tx.assignedTask.updateMany({
@@ -293,45 +370,42 @@ export const assignedTasksRouter = router({
 		});
 	}),
 
-	complete: householdProcedure(completeAssignedTaskSchema).mutation(async ({ ctx, input }) => {
+	previewLateCompletion: householdProcedure(lateCompletionSchema).query(async ({ ctx, input }) =>
+		prisma.$transaction(async (tx) => {
+			const { task } = await resolveAssignedTaskCompletion(tx, { ...input, householdId: ctx.household.id });
+			return {
+				id: task.id,
+				assigneeId: task.assignedToId,
+				assigneeName: task.assignedTo?.name ?? task.assignedTo?.email ?? null,
+				displayAt: getLateCompletionDisplayAt(task),
+			};
+		}),
+	),
+
+	complete: householdProcedure(completeAtSchema).mutation(async ({ ctx, input }) => {
 		const householdId = ctx.household.id;
 		const userId = ctx.session.user.id;
-		const { id } = input;
 
 		const { entry, task } = await prisma.$transaction(async (tx) => {
-			await lockAssignedTask(tx, id, householdId);
-			const task = await tx.assignedTask.findFirst({
-				where: { id, householdId, archivedAt: null },
-				include: {
-					assignedTo: { select: { name: true, email: true } },
-					household: { select: { timeZone: true } },
-					preset: { select: { id: true, label: true, bucket: true, approvalOverride: true } },
-				},
-			});
-			if (!task?.preset) {
-				throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
+			const { task, time } = await resolveAssignedTaskCompletion(tx, { ...input, householdId });
+			const { expectedTarget } = input;
+			if (
+				expectedTarget &&
+				(task.id !== expectedTarget.id ||
+					task.assignedToId !== expectedTarget.assigneeId ||
+					getLateCompletionDisplayAt(task)?.getTime() !== expectedTarget.displayAt?.getTime())
+			) {
+				throw new TRPCError({
+					code: "CONFLICT",
+					cause: { appErrorCode: "TASK_OCCURRENCE_CHANGED" },
+				});
 			}
-			if (task.status !== "ACTIVE") {
-				throw new TRPCError({ code: "BAD_REQUEST", message: "Task is not active" });
-			}
-
-			// Use the same instant for the eligibility check and the saved completion,
-			// even if the request crosses a household-local cadence boundary.
-			const completedAt = new Date();
-			await ensureAssignedTaskCapacity({
-				tx,
-				task,
-				householdId,
-				at: completedAt,
-				timeZone: task.household.timeZone ?? DEFAULT_TIME_ZONE,
-			});
-
 			const entry = await writePresetCompletion(tx, {
 				householdId,
 				userId,
 				preset: task.preset,
 				task,
-				at: completedAt,
+				...time,
 			});
 			return { entry, task };
 		});
