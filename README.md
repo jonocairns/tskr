@@ -268,10 +268,12 @@ Notes:
   `GOOGLE_CLIENT_SECRET` (leave them blank to disable the Google button).
 - Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` to enable push
   notifications; otherwise the entrypoint will generate keys on first run.
-- The default Docker server checks for due task reminders every 15 seconds.
-  Members can turn reminders on in Settings and enable push on each device.
+- The default Docker server checks for due task reminders and recaps every 15 seconds.
+  Members can opt into reminders or choose a daily or weekly recap in Settings.
+  Delivery requires push notifications enabled on the device.
   Quiet hours use the household time zone. Reminders expire after 30 minutes
-  or at the task deadline, cutoff or cycle end if earlier. The worker retries
+  or at the task deadline, cutoff or cycle end if earlier. Recaps expire after
+  30 minutes or at the next midnight in the recap time zone if earlier. The worker retries
   definite transient rejections within that window. It does not retry when
   the provider might already have accepted the notification.
   Set `TSKR_SCHEDULED_PUSH_WORKER=1` and configure VAPID to run the same
