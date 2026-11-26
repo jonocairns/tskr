@@ -1,6 +1,11 @@
 import "server-only";
 
-import { computeAssignedTaskState, getAssignedTaskPeriodBounds, isAssignedTaskInWindow } from "@/lib/assignedTasks";
+import {
+	computeAssignedTaskState,
+	getAssignedTaskEligibility,
+	getAssignedTaskPeriodBounds,
+	isAssignedTaskInWindow,
+} from "@/lib/assignedTasks";
 import { buildAssignedTaskEntries, getTaskTimingRefreshAt } from "@/lib/dashboard/assigned";
 import { mapPresetSummaries } from "@/lib/dashboard/presets";
 import { getHouseholdAssignedTasks } from "@/lib/dashboard/queries";
@@ -82,7 +87,20 @@ export const getTasksTodoPageData = async ({
 					(task.availableAt || task.expiresAt) &&
 					!isAssignedTaskInWindow(task, now),
 			)
-			.map((task) => ({ id: task.id, label: task.preset.label })),
+			.map((task) => ({
+				id: task.id,
+				label: task.preset.label,
+				canLogEarlier: Boolean(
+					task.expiresAt &&
+						task.expiresAt <= now &&
+						getAssignedTaskEligibility({
+							task,
+							logs: task.logs,
+							now: new Date(task.expiresAt.getTime() - 1),
+							timeZone,
+						}).isActive,
+				),
+			})),
 	};
 };
 

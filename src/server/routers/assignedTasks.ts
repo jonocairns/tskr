@@ -22,7 +22,12 @@ import {
 	createPersonalOneOff,
 	requireSharedTaskPreset,
 } from "@/server/assignedTaskCreation";
-import { ensureAssignedTaskCapacity, getAssignedTaskStatus, lockAssignedTask } from "@/server/assignedTaskState";
+import {
+	ensureAssignedTaskCapacity,
+	getAssignedTaskStatus,
+	hasAssignedTaskCapacity,
+	lockAssignedTask,
+} from "@/server/assignedTaskState";
 import { mcpTaskCredentialsRouter } from "@/server/mcpTaskCredentials";
 import {
 	findTaskCompletionCandidates,
@@ -336,23 +341,38 @@ export const assignedTasksRouter = router({
 					at: time.at,
 				};
 				await materializeHouseholdTaskOccurrences(tx, scope);
-				const matches = await findTaskCompletionCandidates(tx, scope);
-				if (matches.length > 1) {
-					throw new TRPCError({ code: "BAD_REQUEST", message: "Several times match. Choose one in Quick log." });
+				const candidates = await findTaskCompletionCandidates(tx, scope);
+				for (const candidate of candidates) {
+					const available = await hasAssignedTaskCapacity({
+						tx,
+						task: candidate,
+						householdId,
+						at: time.at,
+						timeZone: candidate.household.timeZone ?? DEFAULT_TIME_ZONE,
+					});
+					if (!available) continue;
+					if (task !== selected) {
+						throw new TRPCError({
+							code: "BAD_REQUEST",
+							cause: { appErrorCode: "AMBIGUOUS_TASK_OCCURRENCE" },
+						});
+					}
+					task = { ...candidate, preset: selected.preset };
 				}
-				if (matches[0]) task = { ...matches[0], preset: selected.preset };
 			}
 			if (task.status !== "ACTIVE") {
 				throw new TRPCError({ code: "BAD_REQUEST", message: "Task is not active" });
 			}
 
-			await ensureAssignedTaskCapacity({
-				tx,
-				task,
-				householdId,
-				at: time.at,
-				timeZone: task.household.timeZone ?? DEFAULT_TIME_ZONE,
-			});
+			if (task === selected) {
+				await ensureAssignedTaskCapacity({
+					tx,
+					task,
+					householdId,
+					at: time.at,
+					timeZone: task.household.timeZone ?? DEFAULT_TIME_ZONE,
+				});
+			}
 
 			const entry = await writePresetCompletion(tx, {
 				householdId,

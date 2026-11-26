@@ -1,6 +1,7 @@
+import { Temporal } from "@js-temporal/polyfill";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
-import { localDateTimeSchema, resolveTaskLocal, toTaskLocal } from "@/lib/taskTiming";
+import { localDateTimeSchema } from "@/lib/taskTiming";
 
 export type TaskLogTime = { createdAt: Date; performedAt?: Date | null };
 
@@ -13,9 +14,13 @@ export const taskPerformedAtWhere = (range: { gte: Date; lt?: Date }): Prisma.Po
 
 export const performedAtSchema = z.date().min(new Date("1970-01-01T00:00:00Z"));
 
-export const parsePerformedAtInput = (value: string, timeZone: string) => {
-	if (!localDateTimeSchema.safeParse(value).success) return null;
-	const at = resolveTaskLocal(value, timeZone);
+export const getPerformedAtOptions = (value: string, timeZone: string) => {
+	if (!localDateTimeSchema.safeParse(value).success) return [];
+	const local = Temporal.PlainDateTime.from(value);
+	const first = local.toZonedDateTime(timeZone, { disambiguation: "earlier" });
 	// A skipped wall time does not describe when work actually happened.
-	return toTaskLocal(at, timeZone) === value && at < new Date() && performedAtSchema.safeParse(at).success ? at : null;
+	if (!first.toPlainDateTime().equals(local)) return [];
+	const second = local.toZonedDateTime(timeZone, { disambiguation: "later" });
+	const instants = first.equals(second) ? [first] : [first, second];
+	return instants.map((instant) => ({ at: new Date(instant.epochMilliseconds), offset: instant.offset }));
 };

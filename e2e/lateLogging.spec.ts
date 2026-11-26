@@ -1,6 +1,8 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { expect, test } from "@playwright/test";
-import { openDashboard, openTasks } from "./support/dashboard";
+import { formatDate } from "../src/lib/formatDate";
+import { getTodoTaskAnchor } from "../src/lib/tasks/href";
+import { openDashboard, openTasks, taskTile } from "./support/dashboard";
 import { createHousehold, createPreset, getPrisma } from "./support/db";
 import { AUTH_STATE } from "./support/env";
 
@@ -10,8 +12,10 @@ test("logs work earlier from To do and chooses an overlapping Quick log occurren
 	const { householdId, userIds } = await createHousehold([{ user: "approver", role: "APPROVER" }]);
 	const timeZone = "Pacific/Auckland";
 	const yesterday = Temporal.Now.plainDateISO(timeZone).subtract({ days: 1 });
-	const earlier = yesterday.subtract({ days: 3 });
+	const historical = yesterday.subtract({ days: 1 });
+	const earlier = historical.subtract({ days: 3 });
 	const local = `${yesterday}T12:00`;
+	const lateLocal = `${historical}T12:00`;
 	const at = (value: string) => new Date(Temporal.ZonedDateTime.from(`${value}[${timeZone}]`).epochMilliseconds);
 	const db = getPrisma();
 	await db.household.update({ where: { id: householdId }, data: { timeZone } });
@@ -49,8 +53,24 @@ test("logs work earlier from To do and chooses an overlapping Quick log occurren
 		});
 	const daily = await task((await preset("Water herbs")).presetId, userIds.approver, true);
 	const { presetId } = await preset("Take recycling out");
+	const series = await schedule((await task(presetId, userIds.approver, false)).id, "09");
 	await schedule((await task(presetId, userIds.approver, false)).id, "09");
-	const openSeries = await schedule((await task(presetId, null, false)).id, "10");
+	const moved = await db.assignedTask.create({
+		data: {
+			householdId,
+			presetId,
+			assignedToId: userIds.approver,
+			assignedById: userIds.approver,
+			assignedAt,
+			cadenceTarget: 1,
+			cadenceIntervalMinutes: 1440,
+			occurrenceScheduleId: series.id,
+			schedulePosition: 2,
+			occurrenceOverridden: true,
+			availableAt: at(`${historical}T09:00`),
+			expiresAt: at(`${yesterday}T09:00`),
+		},
+	});
 
 	await openTasks(page, householdId);
 	await page.getByRole("button", { name: "Did Water herbs earlier" }).click();
@@ -63,35 +83,110 @@ test("logs work earlier from To do and chooses an overlapping Quick log occurren
 		performedAt: at(local),
 	});
 
+	const now = new Date();
+	const current = await db.assignedTask.findFirstOrThrow({
+		where: { occurrenceScheduleId: series.id, availableAt: { lte: now }, expiresAt: { gt: now } },
+	});
+	await page
+		.locator(`#${getTodoTaskAnchor(current.id)}`)
+		.getByRole("button", { name: "Did Take recycling out earlier", exact: true })
+		.click();
+	await dialog.getByLabel("When did you do it?").fill(lateLocal);
+	await dialog.getByRole("button", { name: "Complete", exact: true }).click();
+	await expect(dialog.getByRole("alert")).toHaveText(
+		"Several tasks match this time. Use Did it earlier in Quick log to choose which one to count.",
+	);
+	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+
 	await openDashboard(page, householdId);
 	await page.getByRole("button", { name: "Did it earlier", exact: true }).click();
 	await dialog.getByLabel("Task", { exact: true }).selectOption({ label: "Take recycling out" });
-	await dialog.getByLabel("When did you do it?").fill(local);
+	await dialog.getByLabel("When did you do it?").fill(lateLocal);
 	const matches = dialog.getByLabel("Count towards");
-	await expect(matches.locator("option")).toHaveCount(4);
+	await expect(matches.locator("option")).toHaveCount(5);
 	const submit = dialog.getByRole("button", { name: "Log task", exact: true });
 	await expect(submit).toBeDisabled();
 	await expect(matches.locator("option", { hasText: "Log as extra work" })).toHaveCount(1);
-	await matches.selectOption({
-		label:
-			(
-				await matches
-					.locator("option")
-					.filter({ hasText: /^Open / })
-					.textContent()
-			)?.trim() ?? "",
-	});
+	const names = await matches.locator('option[value^="task:"]').allTextContents();
+	expect(new Set(names).size).toBe(3);
+	const movedDate = formatDate(historical.subtract({ days: 1 }).toString(), { timeZone: "UTC" });
+	const name = names.find((label) => label.includes(`Series date ${movedDate}`));
+	expect(name).toBeDefined();
+	await matches.selectOption({ label: name });
+	await expect(matches).toHaveValue(`task:${moved.id}`);
 	await submit.click();
 	await expect(dialog).toBeHidden();
-	const chosen = await db.assignedTask.findUniqueOrThrow({
-		where: { occurrenceScheduleId_schedulePosition: { occurrenceScheduleId: openSeries.id, schedulePosition: 3 } },
-	});
 	expect(await db.pointLog.findFirst({ where: { householdId, presetId } })).toMatchObject({
-		assignedTaskId: chosen.id,
-		performedAt: at(local),
+		assignedTaskId: moved.id,
+		performedAt: at(lateLocal),
 	});
 
-	await openTasks(page, householdId, `tab=done&userId=all&from=${yesterday}&to=${yesterday}`);
+	await openTasks(page, householdId, `tab=done&userId=all&from=${historical}&to=${yesterday}`);
 	await expect(page.getByText("Water herbs", { exact: true })).toBeVisible();
 	await expect(page.getByText("Take recycling out", { exact: true })).toBeVisible();
+});
+
+test.describe("personal tasks", () => {
+	test.use({ storageState: AUTH_STATE.member });
+
+	test("logs an expired personal task at the first repeated time and can undo it", async ({ page }) => {
+		const { householdId } = await createHousehold([
+			{ user: "approver", role: "APPROVER" },
+			{ user: "member", role: "DOER", requiresApproval: true },
+		]);
+		const db = getPrisma();
+		await db.household.update({ where: { id: householdId }, data: { timeZone: "America/Havana" } });
+		const label = "Water the seedlings";
+		await openTasks(page, householdId);
+		const name = page.getByRole("textbox", { name: "Task name" });
+		await name.fill(label);
+		await name.press("Enter");
+		const complete = page.getByRole("button", { name: `Complete ${label}` });
+		await expect(complete).toBeVisible();
+
+		const task = await db.assignedTask.findFirstOrThrow({ where: { householdId }, include: { preset: true } });
+		expect(task.preset).toMatchObject({ isShared: false, showInQuickLog: false });
+		// Place creation before the historic timing window so the real timing form can save its cutoff.
+		await db.assignedTask.update({ where: { id: task.id }, data: { assignedAt: new Date("2025-11-01T22:00:00Z") } });
+		await page.getByRole("button", { name: `Task details for ${label}` }).click();
+		await page.getByLabel("Show on To do", { exact: true }).fill("2025-11-02T00:30");
+		await page.getByLabel("Expires at (optional)", { exact: true }).fill("2025-11-02T01:30");
+		await page.getByRole("button", { name: "Save timing", exact: true }).click();
+		await expect(complete).toHaveCount(0);
+		await openDashboard(page, householdId);
+		await expect(taskTile(page, label)).toHaveCount(0);
+
+		await openTasks(page, householdId);
+		await page.getByText("My scheduled tasks", { exact: true }).click();
+		// At the second 00:15, the first 00:45 has passed and the second one is still ahead.
+		await page.clock.setFixedTime(new Date("2025-11-02T05:15:00Z"));
+		const earlier = page.getByRole("button", { name: `Did ${label} earlier` });
+		await earlier.click();
+		const dialog = page.getByRole("alertdialog", { name: "Did it earlier" });
+		const when = dialog.getByLabel("When did you do it?");
+		const submit = dialog.getByRole("button", { name: "Complete", exact: true });
+		await when.fill("2025-03-09T00:45");
+		await expect(dialog.getByText("Choose a valid time in the past.")).toBeVisible();
+		await expect(submit).toBeDisabled();
+		await when.fill("2025-11-02T00:45");
+		const fold = dialog.getByLabel("This time occurs twice. Which one did you mean?");
+		await expect(fold.locator("option", { hasText: "Second time (UTC-05:00)" })).toBeDisabled();
+		await expect(submit).toBeDisabled();
+		await fold.selectOption({ label: "First time (UTC-04:00)" });
+		await submit.click();
+		await expect(dialog).toBeHidden();
+		await expect(page.getByText("Submitted for approval", { exact: true })).toBeVisible();
+		const log = await db.pointLog.findFirstOrThrow({ where: { assignedTaskId: task.id } });
+		expect(log).toMatchObject({ status: "PENDING", performedAt: new Date("2025-11-02T04:45:00Z") });
+		await expect(earlier).toHaveCount(0);
+
+		await page
+			.getByRole("region", { name: /Notifications/ })
+			.getByRole("button", { name: "Undo" })
+			.click();
+		await expect
+			.poll(async () => (await db.pointLog.findUniqueOrThrow({ where: { id: log.id } })).revertedAt)
+			.not.toBeNull();
+		await expect(earlier).toBeVisible();
+	});
 });

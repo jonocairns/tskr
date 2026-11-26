@@ -26,6 +26,8 @@ const getTranslatedAppError = (code: AppErrorCode, t: Translator) => {
 	switch (code) {
 		case "INVALID_INPUT":
 			return t("INVALID_INPUT");
+		case "AMBIGUOUS_TASK_OCCURRENCE":
+			return t("Several tasks match this time. Use Did it earlier in Quick log to choose which one to count.");
 		case "UNAUTHORIZED":
 			return t("UNAUTHORIZED");
 		case "FORBIDDEN":

@@ -12,6 +12,7 @@ import { prisma } from "@/lib/prisma";
 import { broadcastPush, isPushConfigured } from "@/lib/push";
 import { releaseRewardAllocations } from "@/lib/rewardMonthlyAllowances";
 import { getTaskPerformedAt, performedAtSchema } from "@/lib/taskPerformedAt";
+import { getTaskScheduleLocal } from "@/lib/taskSchedule";
 import { getTaskUrgency } from "@/lib/taskTiming";
 import { DEFAULT_TIME_ZONE } from "@/lib/timeZones";
 import {
@@ -168,14 +169,33 @@ export const logsRouter = router({
 			const matches = preset.isShared
 				? await getQuickLogMatches(tx, { householdId, userId, presetId: preset.id, at, late: true })
 				: [];
+			const scheduleIds = [...new Set(matches.flatMap((task) => task.occurrenceScheduleId ?? []))];
+			const versions = scheduleIds.length
+				? await tx.taskScheduleVersion.findMany({
+						where: { scheduleId: { in: scheduleIds } },
+						orderBy: { firstPosition: "desc" },
+					})
+				: [];
 			return {
 				chooseMatch: needsMatchChoice(matches),
-				matches: matches.map((task) => ({
-					id: task.id,
-					assigneeId: task.assignedToId,
-					assigneeName: task.assignedTo?.name ?? task.assignedTo?.email ?? null,
-					displayAt: task.intendedAt ?? task.dueAt ?? task.availableAt,
-				})),
+				matches: matches.map((task) => {
+					const position = task.schedulePosition;
+					const version =
+						position == null
+							? undefined
+							: versions.find(
+									(candidate) =>
+										candidate.scheduleId === task.occurrenceScheduleId && candidate.firstPosition <= position,
+								);
+					return {
+						id: task.id,
+						assigneeId: task.assignedToId,
+						assigneeName: task.assignedTo?.name ?? task.assignedTo?.email ?? null,
+						displayAt: task.intendedAt ?? task.dueAt ?? task.availableAt,
+						occurrenceDate:
+							version && position != null ? getTaskScheduleLocal(version, position).show.slice(0, 10) : null,
+					};
+				}),
 			};
 		});
 	}),

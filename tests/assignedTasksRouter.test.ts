@@ -5,6 +5,7 @@ import type { AssignedTask, Prisma } from "@prisma/client";
 import { getDashboardData } from "@/lib/dashboard/queries";
 import { prisma } from "@/lib/prisma";
 import { broadcastPush, isPushConfigured, type PushSender } from "@/lib/push";
+import { getPerformedAtOptions } from "@/lib/taskPerformedAt";
 import { getTasksManageData, getTasksTodoData, getTasksTodoPageData } from "@/lib/tasks/queries";
 import { getStartOfWeekInTimeZone } from "@/lib/timeZones";
 import { getWeekViewData } from "@/lib/week-view/queries";
@@ -1213,6 +1214,79 @@ test("late direct completion credits a unique earlier position in the chosen cal
 		await expect(complete.complete(request)).rejects.toMatchObject({ code: "BAD_REQUEST" });
 		expect(await complete.complete({ householdId, id: current.id })).toMatchObject({
 			entry: { assignedTaskId: current.id, performedAt: null },
+		});
+	});
+});
+
+test("late direct completion resolves overlap after checking pending capacity", async () => {
+	await withTaskClock("2026-11-24T04:00:00Z", async () => {
+		const source = await makeTask({ isRecurring: false });
+		await manage.saveTiming({
+			householdId,
+			id: source.id,
+			scope: "series",
+			interval: 1440,
+			timing: { ...emptyTiming, show: "2026-11-24T18:00" },
+		});
+		const occurrenceSchedule = { sourceId: source.id };
+		const earlier = await prisma.assignedTask.findFirstOrThrow({
+			where: { occurrenceSchedule, schedulePosition: 0 },
+		});
+		await prisma.assignedTask.update({
+			where: { id: earlier.id },
+			data: { expiresAt: new Date("2026-11-26T05:00:00Z"), hasExplicitExpiry: true, occurrenceOverridden: true },
+		});
+		const at = new Date("2026-11-26T06:00:00Z");
+		jest.setSystemTime(at);
+		await refreshHouseholdTaskOccurrences(householdId, at);
+		const current = await prisma.assignedTask.findFirstOrThrow({
+			where: { occurrenceSchedule, schedulePosition: 2 },
+		});
+		const otherHistorical = await prisma.assignedTask.findFirstOrThrow({
+			where: { occurrenceSchedule, schedulePosition: 1 },
+		});
+		const performedAt = new Date("2026-11-25T06:00:00Z");
+		const request = { householdId, id: current.id, performedAt };
+
+		await expect(complete.complete(request)).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			cause: { appErrorCode: "AMBIGUOUS_TASK_OCCURRENCE" },
+		});
+		expect(await prisma.pointLog.count()).toBe(0);
+		const pending = await complete.complete({ ...request, id: earlier.id });
+		expect(pending.entry).toMatchObject({ status: "PENDING", assignedTaskId: earlier.id });
+		await expect(complete.complete(request)).resolves.toMatchObject({
+			entry: { status: "PENDING", assignedTaskId: otherHistorical.id, performedAt },
+		});
+		expect(await qualifyingCount(earlier.id)).toBe(1);
+		expect(await qualifyingCount(current.id)).toBe(0);
+	});
+});
+
+test("fold choices credit different task windows and the server rejects a future choice", async () => {
+	await withTaskClock("2026-11-01T05:15:00Z", async () => {
+		const timeZone = "America/Havana";
+		await prisma.household.update({ where: { id: householdId }, data: { timeZone } });
+		const local = "2026-11-01T00:45";
+		const options = getPerformedAtOptions(local, timeZone);
+		expect(options).toEqual([
+			{ at: new Date("2026-11-01T04:45:00Z"), offset: "-04:00" },
+			{ at: new Date("2026-11-01T05:45:00Z"), offset: "-05:00" },
+		]);
+		expect(getPerformedAtOptions("2026-03-08T00:45", timeZone)).toEqual([]);
+		const boundary = new Date("2026-11-01T05:00:00Z");
+		const first = await makeTask({ isRecurring: false, expiresAt: boundary });
+		const second = await makeTask({ isRecurring: false, availableAt: boundary });
+		await expect(complete.complete({ householdId, id: second.id, performedAt: options[1].at })).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			message: "Choose a time in the past.",
+		});
+		await expect(complete.complete({ householdId, id: first.id, performedAt: options[0].at })).resolves.toMatchObject({
+			entry: { assignedTaskId: first.id, performedAt: options[0].at },
+		});
+		jest.setSystemTime(new Date("2026-11-01T06:00:00Z"));
+		await expect(complete.complete({ householdId, id: second.id, performedAt: options[1].at })).resolves.toMatchObject({
+			entry: { assignedTaskId: second.id, performedAt: options[1].at },
 		});
 	});
 });

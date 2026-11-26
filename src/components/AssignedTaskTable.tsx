@@ -3,7 +3,7 @@
 import { CheckIcon, ClockIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { PerformedAtField } from "@/components/PerformedAtField";
+import { PerformedAtField, usePerformedAtInput } from "@/components/PerformedAtField";
 import { SaveToQuickLogButton } from "@/components/SaveToQuickLogButton";
 import { TaskTimingDetails } from "@/components/TaskTimingDetails";
 import {
@@ -23,11 +23,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { LOG_UNDO_DURATION_MS, useLogUndo } from "@/hooks/useLogUndo";
 import { useRelativeWhen } from "@/hooks/useRelativeWhen";
 import { useToast } from "@/hooks/useToast";
+import { getErrorMessage } from "@/lib/appErrors";
 import { formatCadenceInterval, getBucketLabels } from "@/lib/assignedTasksCadence";
 import { type DateFormat, formatDateTime, type TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import type { DurationKey } from "@/lib/points";
-import { parsePerformedAtInput } from "@/lib/taskPerformedAt";
 import { getTodoTaskAnchor } from "@/lib/tasks/href";
 import { trpc } from "@/lib/trpc/react";
 
@@ -67,7 +67,11 @@ type Props = {
 	mineLabel?: string;
 	canSaveToQuickLog?: boolean;
 	showTimingDetails?: boolean;
+	hiddenOwnTasks?: { id: string; label: string; canLogEarlier: boolean }[];
 };
+
+type LateEntry = Pick<AssignedTaskEntry, "id" | "label"> &
+	Partial<Pick<AssignedTaskEntry, "assignedToOther" | "assigneeLabel">>;
 
 export const AssignedTaskTable = ({
 	householdId,
@@ -79,6 +83,7 @@ export const AssignedTaskTable = ({
 	mineLabel,
 	canSaveToQuickLog = false,
 	showTimingDetails = false,
+	hiddenOwnTasks = [],
 }: Props) => {
 	const router = useRouter();
 	const { toast } = useToast();
@@ -87,9 +92,8 @@ export const AssignedTaskTable = ({
 	// Keep the last entry rendered while the dialog animates closed.
 	const [confirmEntry, setConfirmEntry] = useState<AssignedTaskEntry | null>(null);
 	const [confirmOpen, setConfirmOpen] = useState(false);
-	const [lateEntry, setLateEntry] = useState<AssignedTaskEntry | null>(null);
-	const [performedLocal, setPerformedLocal] = useState("");
-	const performedAt = performedLocal ? parsePerformedAtInput(performedLocal, timeZone) : null;
+	const [lateEntry, setLateEntry] = useState<LateEntry | null>(null);
+	const { performedAt, fieldProps, reset: resetPerformedAt } = usePerformedAtInput(timeZone);
 	const bucketLabels = getBucketLabels(t);
 	const formatWhen = useRelativeWhen({ timeZone, dateFormat, timeFormat });
 	const [isMobile, setIsMobile] = useState(false);
@@ -130,6 +134,12 @@ export const AssignedTaskTable = ({
 
 	const handleComplete = (taskId: string, performedAt?: Date) => {
 		completeMutation.mutate({ householdId, id: taskId, performedAt });
+	};
+
+	const openLateDialog = (entry: LateEntry) => {
+		completeMutation.reset();
+		resetPerformedAt();
+		setLateEntry(entry);
 	};
 
 	const isPending = completeMutation.isPending;
@@ -248,11 +258,7 @@ export const AssignedTaskTable = ({
 									disabled={isPending}
 									title={t("Did it earlier")}
 									aria-label={t("Did {{task}} earlier", { task: entry.label })}
-									onClick={() => {
-										completeMutation.reset();
-										setPerformedLocal("");
-										setLateEntry(entry);
-									}}
+									onClick={() => openLateDialog(entry)}
 								>
 									<ClockIcon />
 								</Button>
@@ -290,6 +296,32 @@ export const AssignedTaskTable = ({
 
 	return (
 		<div className="space-y-4">
+			{hiddenOwnTasks.length ? (
+				<details className="space-y-2 text-sm">
+					<summary className="w-fit cursor-pointer font-medium">{t("My scheduled tasks")}</summary>
+					<ul>
+						{hiddenOwnTasks.map(({ id, label, canLogEarlier }) => (
+							<li key={id} className="flex flex-wrap items-center gap-2">
+								{label}
+								<TaskTimingDetails {...{ householdId, id, label, dateFormat, timeFormat }} />
+								{canLogEarlier ? (
+									<Button
+										type="button"
+										variant="ghost"
+										size="sm"
+										disabled={isPending}
+										aria-label={t("Did {{task}} earlier", { task: label })}
+										onClick={() => openLateDialog({ id, label })}
+									>
+										<ClockIcon />
+										{t("Did it earlier")}
+									</Button>
+								) : null}
+							</li>
+						))}
+					</ul>
+				</details>
+			) : null}
 			{entries.length === 0 ? (
 				<p className="text-sm text-muted-foreground">{t("No tasks to do right now.")}</p>
 			) : (
@@ -358,15 +390,10 @@ export const AssignedTaskTable = ({
 							if (lateEntry && performedAt && !isPending) handleComplete(lateEntry.id, performedAt);
 						}}
 					>
-						<PerformedAtField
-							timeZone={timeZone}
-							value={performedLocal}
-							onChange={setPerformedLocal}
-							disabled={isPending}
-						/>
+						<PerformedAtField {...fieldProps} disabled={isPending} />
 						{completeMutation.error ? (
 							<p role="alert" className="text-sm text-destructive">
-								{completeMutation.error.message}
+								{getErrorMessage(completeMutation.error, t)}
 							</p>
 						) : null}
 						<AlertDialogFooter>

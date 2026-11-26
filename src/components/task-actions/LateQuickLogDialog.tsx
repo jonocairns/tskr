@@ -2,7 +2,7 @@
 
 import { skipToken } from "@tanstack/react-query";
 import { useId, useState } from "react";
-import { PerformedAtField } from "@/components/PerformedAtField";
+import { PerformedAtField, usePerformedAtInput } from "@/components/PerformedAtField";
 import {
 	AlertDialog,
 	AlertDialogCancel,
@@ -14,9 +14,8 @@ import {
 } from "@/components/ui/AlertDialog";
 import { Button } from "@/components/ui/Button";
 import { Label } from "@/components/ui/Label";
-import { type DateFormat, formatDateTime, type TimeFormat } from "@/lib/formatDate";
+import { type DateFormat, formatDate, formatDateTime, type TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
-import { parsePerformedAtInput } from "@/lib/taskPerformedAt";
 import { trpc } from "@/lib/trpc/react";
 
 export const LateQuickLogDialog = ({
@@ -43,9 +42,8 @@ export const LateQuickLogDialog = ({
 	const { t } = useTranslation();
 	const id = useId();
 	const [presetId, setPresetId] = useState("");
-	const [local, setLocal] = useState("");
+	const { performedAt, fieldProps } = usePerformedAtInput(timeZone);
 	const [selection, setSelection] = useState("");
-	const performedAt = local ? parsePerformedAtInput(local, timeZone) : null;
 	const lookup = trpc.logs.lateQuickLogMatches.useQuery(
 		presetId && performedAt ? { householdId, presetId, performedAt } : skipToken,
 		{ retry: false },
@@ -56,6 +54,27 @@ export const LateQuickLogDialog = ({
 	const target = matches.find((match) => `task:${match.id}` === selected);
 	const canLog = Boolean(lookup.data && !lookup.isFetching && !lookup.isError && (target || selected === "extra"));
 	const selectClass = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm";
+	const matchLabels = matches.map((match) => {
+		const assignee = !match.assigneeId
+			? t("Open")
+			: match.assigneeId === userId
+				? t("Yours")
+				: (match.assigneeName ?? t("Unknown"));
+		return match.displayAt
+			? `${assignee} · ${formatDateTime(match.displayAt, { timeZone, dateFormat, timeFormat })}`
+			: assignee;
+	});
+	const labelCounts = new Map<string, number>();
+	for (const label of matchLabels) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+	const matchOptions = matches.map(({ id, occurrenceDate }, index) => {
+		const label = matchLabels[index];
+		const date =
+			occurrenceDate && (labelCounts.get(label) ?? 0) > 1
+				? t("Series date {{date}}", { date: formatDate(occurrenceDate, { timeZone: "UTC", dateFormat }) })
+				: null;
+		return { id, label: date ? `${label} · ${date}` : label };
+	});
+	const numberedOptions = new Set(matchOptions.map(({ label }) => label)).size !== matchOptions.length;
 
 	return (
 		<AlertDialog
@@ -100,11 +119,10 @@ export const LateQuickLogDialog = ({
 						</select>
 					</div>
 					<PerformedAtField
-						timeZone={timeZone}
-						value={local}
+						{...fieldProps}
 						disabled={disabled}
 						onChange={(value) => {
-							setLocal(value);
+							fieldProps.onChange(value);
 							setSelection("");
 						}}
 					/>
@@ -132,20 +150,11 @@ export const LateQuickLogDialog = ({
 								<option value="" disabled>
 									{t("Choose a matching task")}
 								</option>
-								{matches.map((match) => {
-									const assignee = !match.assigneeId
-										? t("Open")
-										: match.assigneeId === userId
-											? t("Yours")
-											: (match.assigneeName ?? t("Unknown"));
-									return (
-										<option key={match.id} value={`task:${match.id}`}>
-											{match.displayAt
-												? `${assignee} · ${formatDateTime(match.displayAt, { timeZone, dateFormat, timeFormat })}`
-												: assignee}
-										</option>
-									);
-								})}
+								{matchOptions.map(({ id, label }, index) => (
+									<option key={id} value={`task:${id}`}>
+										{numberedOptions ? t("{{number}}. {{label}}", { number: index + 1, label }) : label}
+									</option>
+								))}
 								<option value="extra">{t("Log as extra work")}</option>
 							</select>
 						</div>
