@@ -1067,7 +1067,8 @@ test("a Tuesday completion recorded on Wednesday produces one fortnightly succes
 		const task = await makeTask({ isRecurring: false });
 		await manage.saveCompletionRepeat({ householdId, id: task.id, interval: 20160 });
 		const performedAt = new Date("2026-11-24T06:00:00Z");
-		const direct = { householdId, id: task.id, performedAt };
+		const late = { householdId, id: task.id, performedAt };
+		const direct = { ...late, expectedTarget: await complete.previewLateCompletion(late) };
 		const quick = {
 			householdId,
 			presetId: task.presetId,
@@ -1090,7 +1091,7 @@ test("a Tuesday completion recorded on Wednesday produces one fortnightly succes
 			(await getTasksManageData({ householdId, userId: "approver", timeZone: "Pacific/Auckland" })).tasks,
 		).toMatchObject([{ id: next.id, repeatAfterCompletion: true }]);
 		await expect(complete.complete({ householdId, id: next.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-		await expect(complete.complete({ householdId, id: next.id, performedAt })).rejects.toMatchObject({
+		await expect(complete.complete({ ...direct, id: next.id })).rejects.toMatchObject({
 			code: "BAD_REQUEST",
 			cause: { appErrorCode: "TASK_OCCURRENCE_UNAVAILABLE" },
 		});
@@ -2783,9 +2784,15 @@ test.each(["direct completion", "Quick log"] as const)(
 
 			jest.setSystemTime(new Date("2026-12-01T06:00:00Z"));
 			await prisma.householdMember.delete({ where: { id: memberIds.get("approver") } });
+			const logDirectly = async () => {
+				const input = { householdId, id: second.id, performedAt };
+				const expectedTarget = await complete.previewLateCompletion(input);
+				expect(expectedTarget).toMatchObject({ id: first.id, assigneeId: "approver" });
+				return complete.complete({ ...input, expectedTarget });
+			};
 			const { entry } =
 				flow === "direct completion"
-					? await complete.complete({ householdId, id: second.id, performedAt })
+					? await logDirectly()
 					: await ownLogs.create({ householdId, type: "preset", presetId: "preset", performedAt });
 			expect(entry).toMatchObject({ assignedTaskId: first.id, performedAt });
 			expect(await occurrence(0)).toMatchObject({ assignedToId: "approver" });

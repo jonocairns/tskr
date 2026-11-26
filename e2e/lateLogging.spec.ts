@@ -225,13 +225,31 @@ test("previews Morgan's earlier turn from Avery's reassigned calendar task and r
 	await db.assignedTask.update({ where: { id: historical.id }, data: { assignedToId: null } });
 	await submit.click();
 	await expect(dialog.getByRole("alert")).toHaveText(
-		"The matching task or assignee changed. Refresh the match and review it before completing.",
+		"The matching occurrence changed. Refresh the match and review it before completing.",
 	);
 	await expect(submit).toBeDisabled();
 	expect(await db.pointLog.count({ where: { householdId, revertedAt: null } })).toBe(0);
 	await dialog.getByRole("button", { name: "Refresh match" }).click();
 	await expect(dialog.getByText("Open", { exact: true })).toBeVisible();
 	await expect(submit).toBeEnabled();
+
+	const movedTime = at(`${historicalDay}T09:00`);
+	await db.assignedTask.update({ where: { id: historical.id }, data: { intendedAt: movedTime } });
+	await submit.click();
+	await expect(dialog.getByRole("alert")).toHaveText(
+		"The matching occurrence changed. Refresh the match and review it before completing.",
+	);
+	expect(await db.pointLog.count({ where: { householdId, revertedAt: null } })).toBe(0);
+	await dialog.getByRole("button", { name: "Refresh match" }).click();
+	await expect(
+		dialog.getByText(`Counts towards ${formatDateTime(movedTime, { timeZone })}`, { exact: true }),
+	).toBeVisible();
+	await submit.click();
+	await expect(dialog).toBeHidden();
+	expect(await db.pointLog.findFirstOrThrow({ where: { householdId, revertedAt: null } })).toMatchObject({
+		assignedTaskId: historical.id,
+		performedAt: at(historicalLocal),
+	});
 });
 
 test.describe("personal tasks", () => {

@@ -80,13 +80,15 @@ const completeAssignedTaskSchema = z.object({
 });
 
 const lateCompletionSchema = completeAssignedTaskSchema.extend({ performedAt: performedAtSchema });
+const getLateCompletionDisplayAt = (task: { intendedAt: Date | null; dueAt: Date | null; availableAt: Date | null }) =>
+	task.intendedAt ?? task.dueAt ?? task.availableAt;
 const completeAtSchema = z.union([
 	completeAssignedTaskSchema.extend({
 		performedAt: z.undefined().optional(),
 		expectedTarget: z.undefined().optional(),
 	}),
 	lateCompletionSchema.extend({
-		expectedTarget: z.object({ id: z.string(), assigneeId: z.string().nullable() }),
+		expectedTarget: z.object({ id: z.string(), assigneeId: z.string().nullable(), displayAt: z.date().nullable() }),
 	}),
 ]);
 
@@ -375,7 +377,7 @@ export const assignedTasksRouter = router({
 				id: task.id,
 				assigneeId: task.assignedToId,
 				assigneeName: task.assignedTo?.name ?? task.assignedTo?.email ?? null,
-				displayAt: task.intendedAt ?? task.dueAt ?? task.availableAt,
+				displayAt: getLateCompletionDisplayAt(task),
 			};
 		}),
 	),
@@ -387,7 +389,12 @@ export const assignedTasksRouter = router({
 		const { entry, task } = await prisma.$transaction(async (tx) => {
 			const { task, time } = await resolveAssignedTaskCompletion(tx, { ...input, householdId });
 			const { expectedTarget } = input;
-			if (expectedTarget && (task.id !== expectedTarget.id || task.assignedToId !== expectedTarget.assigneeId)) {
+			if (
+				expectedTarget &&
+				(task.id !== expectedTarget.id ||
+					task.assignedToId !== expectedTarget.assigneeId ||
+					getLateCompletionDisplayAt(task)?.getTime() !== expectedTarget.displayAt?.getTime())
+			) {
 				throw new TRPCError({
 					code: "CONFLICT",
 					cause: { appErrorCode: "TASK_OCCURRENCE_CHANGED" },

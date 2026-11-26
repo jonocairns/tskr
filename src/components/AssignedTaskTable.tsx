@@ -389,8 +389,8 @@ export const AssignedTaskTable = ({
 						onSubmit={(event) => {
 							event.preventDefault();
 							if (lateInput && lateTarget && !isPending) {
-								const { id, assigneeId } = lateTarget;
-								completeMutation.mutate({ ...lateInput, expectedTarget: { id, assigneeId } });
+								const { id, assigneeId, displayAt } = lateTarget;
+								completeMutation.mutate({ ...lateInput, expectedTarget: { id, assigneeId, displayAt } });
 							}
 						}}
 					>
