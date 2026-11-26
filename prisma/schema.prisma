@@ -91,6 +91,7 @@ model User {
   presetTasks       PresetTask[]
   presetTaskOrders  PresetTaskOrder[]
   assignedTasks     AssignedTask[] @relation("AssignedTo")
+  occurrenceAssigneeSnapshots TaskOccurrenceAssigneeSnapshot[]
   createdAssignedTasks AssignedTask[] @relation("AssignedBy")
   pushSubscriptions PushSubscription[]
   rewardClaimLimits RewardClaimLimit[]
@@ -325,6 +326,7 @@ model PointLog {
   preset          PresetTask?     @relation(fields: [presetId], references: [id], onDelete: SetNull)
   assignedTaskId  String?
   assignedTask    AssignedTask?   @relation(fields: [assignedTaskId], references: [id], onDelete: SetNull)
+  occurrenceAssigneeSnapshot TaskOccurrenceAssigneeSnapshot?
   durationMinutes Int?
   rewardCost      Int?
   status          LogStatus       @default(APPROVED)
@@ -443,6 +445,7 @@ model AssignedTask {
   occurrenceSchedule     TaskSchedule? @relation("TaskOccurrences", fields: [occurrenceScheduleId], references: [id], onDelete: Cascade)
   schedulePosition       Int?
   occurrenceOverridden   Boolean            @default(false)
+  occurrenceAssigneeOverride Json?
   skippedAt              DateTime?
   schedule               TaskSchedule?      @relation("TaskScheduleSource")
   reminder               TaskReminder?
@@ -505,6 +508,7 @@ model TaskScheduleVersion {
   atLocal        String?
   dueLocal       String?
   expiresLocal   String?
+  rotation       Json?
 
   @@id([scheduleId, firstPosition])
 }
@@ -582,4 +586,14 @@ model ScheduledPushDevice {
   status         ScheduledPushStatus
 
   @@id([deliveryId, subscriptionId])
+}
+
+// A reopened occurrence can change assignees without changing the owner shown for its earlier logs.
+model TaskOccurrenceAssigneeSnapshot {
+  logId        String   @id
+  log          PointLog @relation(fields: [logId], references: [id], onDelete: Cascade)
+  assignedToId String?
+  assignedTo   User?    @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  @@index([assignedToId])
 }

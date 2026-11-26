@@ -43,7 +43,12 @@ export const getHouseholdAssignedTasks = async (
 		},
 		include: {
 			assignedTo: { select: { id: true, name: true, email: true } },
-			schedule: { select: { id: true } },
+			schedule: {
+				select: {
+					id: true,
+					versions: manage ? { orderBy: { firstPosition: "desc" }, take: 1, select: { rotation: true } } : false,
+				},
+			},
 			preset: { select: { id: true, label: true, bucket: true, showInQuickLog: true, createdById: true } },
 			logs: {
 				where: {

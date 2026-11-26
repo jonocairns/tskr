@@ -53,6 +53,7 @@ type AssignedTaskRow = {
 	cadenceIntervalMinutes: number;
 	isRecurring: boolean;
 	isScheduled?: boolean;
+	isRotating?: boolean;
 	legacyCadenceEnded?: boolean;
 	assignedAt: string;
 	progress: { completed: number; target: number; isRecurring: boolean };
@@ -210,7 +211,7 @@ export const AssignedTasksManager = ({
 	// Filter on the saved assignee, so reassigning a row doesn't hide it before it is saved.
 	const matchesFilter = (task: AssignedTaskRow) =>
 		assigneeFilter === ASSIGNEE_ALL_VALUE ||
-		((savedById.get(task.id) ?? task).assigneeId ?? UNASSIGNED_VALUE) === assigneeFilter;
+		(!task.isRotating && ((savedById.get(task.id) ?? task).assigneeId ?? UNASSIGNED_VALUE) === assigneeFilter);
 	// A row saved out of the current filter stays until the user is done with it: no "Saved" confirmation is
 	// showing for it, focus isn't in it (popups and dialogs it opened count as inside), it has no new unsaved
 	// edits, and the last click wasn't on it. Several rows can be retained at once; they are released together
@@ -501,35 +502,38 @@ export const AssignedTasksManager = ({
 			? "animate-row-highlight motion-reduce:animate-none motion-reduce:bg-emerald-500/10 motion-reduce:shadow-[inset_3px_0_0_oklch(69.6%_0.17_162.48)]"
 			: undefined;
 
-	const renderAssignee = (task: AssignedTaskRow, id?: string) => (
-		<Select
-			value={task.assigneeId ?? UNASSIGNED_VALUE}
-			onValueChange={(value) => {
-				// A draft like the cadence fields, saved with the row so neither edit discards the other.
-				const member = members.find((item) => item.id === value);
-				updateTask(task.id, {
-					assigneeId: member?.id ?? null,
-					assigneeName: member?.name ?? null,
-					assigneeEmail: member?.email ?? null,
-				});
-			}}
-			disabled={isPending}
-		>
-			<SelectTrigger id={id} aria-label={id ? undefined : t("Assignee for {{task}}", { task: task.presetLabel })}>
-				<SelectValue>
-					{task.assigneeId === null ? t("Open") : (task.assigneeName ?? task.assigneeEmail ?? t("Unknown"))}
-				</SelectValue>
-			</SelectTrigger>
-			<SelectContent>
-				<SelectItem value={UNASSIGNED_VALUE}>{t("Open")}</SelectItem>
-				{members.map((member) => (
-					<SelectItem key={member.id} value={member.id}>
-						{member.name ?? member.email ?? t("Unknown")}
-					</SelectItem>
-				))}
-			</SelectContent>
-		</Select>
-	);
+	const renderAssignee = (task: AssignedTaskRow, id?: string) =>
+		task.isRotating ? (
+			<span className="text-sm">{t("Rotate assignees")}</span>
+		) : (
+			<Select
+				value={task.assigneeId ?? UNASSIGNED_VALUE}
+				onValueChange={(value) => {
+					// A draft like the cadence fields, saved with the row so neither edit discards the other.
+					const member = members.find((item) => item.id === value);
+					updateTask(task.id, {
+						assigneeId: member?.id ?? null,
+						assigneeName: member?.name ?? null,
+						assigneeEmail: member?.email ?? null,
+					});
+				}}
+				disabled={isPending}
+			>
+				<SelectTrigger id={id} aria-label={id ? undefined : t("Assignee for {{task}}", { task: task.presetLabel })}>
+					<SelectValue>
+						{task.assigneeId === null ? t("Open") : (task.assigneeName ?? task.assigneeEmail ?? t("Unknown"))}
+					</SelectValue>
+				</SelectTrigger>
+				<SelectContent>
+					<SelectItem value={UNASSIGNED_VALUE}>{t("Open")}</SelectItem>
+					{members.map((member) => (
+						<SelectItem key={member.id} value={member.id}>
+							{member.name ?? member.email ?? t("Unknown")}
+						</SelectItem>
+					))}
+				</SelectContent>
+			</Select>
+		);
 
 	const renderTimingDetails = (task: AssignedTaskRow) =>
 		timingFormats ? (

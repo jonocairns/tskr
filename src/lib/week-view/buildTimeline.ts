@@ -69,6 +69,7 @@ type CompletedLogRecord = TaskLogTime & {
 	duration: string | null;
 	assignedTaskId: string | null;
 	assignedTask: { assignedTo: WeekViewMember | null } | null;
+	occurrenceAssigneeSnapshot?: { assignedTo: WeekViewMember | null } | null;
 	preset: { id: string; createdById: string | null; archivedAt: Date | null; showInQuickLog: boolean } | null;
 	user: WeekViewMember;
 };
@@ -156,7 +157,7 @@ const buildCompletedEntries = ({ completedLogs, saveToQuickLogForUserId }: Build
 		status: resolveCompletedStatus(log.status),
 		bucket: resolveBucket(log.duration),
 		assignedTaskId: log.assignedTaskId,
-		assignedTo: log.assignedTask?.assignedTo ?? null,
+		assignedTo: (log.occurrenceAssigneeSnapshot ?? log.assignedTask)?.assignedTo ?? null,
 		completedBy: log.user,
 		saveToQuickLogPresetId:
 			log.assignedTaskId &&

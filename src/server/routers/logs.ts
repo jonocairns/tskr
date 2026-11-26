@@ -96,6 +96,7 @@ const getQuickLogMatches = async (
 		userId,
 		presetId,
 		at,
+		assigneeAt,
 		late,
 		assignedTaskId,
 	}: {
@@ -103,12 +104,13 @@ const getQuickLogMatches = async (
 		userId: string;
 		presetId: string;
 		at: Date;
+		assigneeAt: Date;
 		late: boolean;
 		assignedTaskId?: string;
 	},
 ) => {
 	const scope = { householdId, presetId, at };
-	await materializeHouseholdTaskOccurrences(tx, scope);
+	await materializeHouseholdTaskOccurrences(tx, { ...scope, assigneeAt });
 	const candidates = await findTaskCompletionCandidates(tx, scope);
 	const priority = (task: (typeof candidates)[number]) =>
 		task.assignedToId === userId ? 0 : task.assignedToId === null ? 1 : 2;
@@ -164,10 +166,17 @@ export const logsRouter = router({
 		const userId = ctx.session.user.id;
 		return prisma.$transaction(async (tx) => {
 			await lockAssignedTask(tx, "", householdId);
-			const { at } = getCompletionTime(input.performedAt);
+			const { at, submittedAt } = getCompletionTime(input.performedAt);
 			const preset = await getQuickLogPreset(tx, householdId, userId, input.presetId);
 			const matches = preset.isShared
-				? await getQuickLogMatches(tx, { householdId, userId, presetId: preset.id, at, late: true })
+				? await getQuickLogMatches(tx, {
+						householdId,
+						userId,
+						presetId: preset.id,
+						at,
+						assigneeAt: submittedAt,
+						late: true,
+					})
 				: [];
 			const scheduleIds = [...new Set(matches.flatMap((task) => task.occurrenceScheduleId ?? []))];
 			const versions = scheduleIds.length
@@ -283,6 +292,7 @@ export const logsRouter = router({
 										userId,
 										presetId,
 										at: time.at,
+										assigneeAt: time.submittedAt,
 										late: Boolean(time.performedAt),
 										assignedTaskId,
 									})

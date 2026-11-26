@@ -13,6 +13,7 @@ import { applyUserPresetOrdering } from "@/lib/presetTaskOrdering";
 import { getSharedPresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
 import { getTaskReminderLogicalKey, TASK_REMINDER_KIND } from "@/lib/taskReminders";
+import { readTaskRotation } from "@/server/taskRotations";
 
 export const getTaskSuggestions = (householdId: string, db: Pick<typeof prisma, "presetTask"> = prisma) =>
 	db.presetTask.findMany({
@@ -156,6 +157,7 @@ export const getTasksManageData = async ({
 		presetId: task.presetId,
 		presetLabel: task.preset.label,
 		isScheduled: Boolean(task.schedule),
+		isRotating: Boolean(task.schedule?.versions?.[0] && readTaskRotation(task.schedule.versions[0])),
 		legacyCadenceEnded: Boolean(task.cadenceEndsAt && task.cadenceEndsAt <= now),
 		assigneeId: task.assignedTo?.id ?? null,
 		assigneeName: task.assignedTo?.name ?? null,

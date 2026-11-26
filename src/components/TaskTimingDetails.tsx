@@ -4,6 +4,7 @@ import type { inferRouterOutputs } from "@trpc/server";
 import { CalendarClockIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useState } from "react";
+import { OccurrenceAssigneeField, SeriesAssigneeField } from "@/components/TaskAssigneeFields";
 import { TaskReminderFields } from "@/components/TaskReminderFields";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -79,6 +80,10 @@ const TimingForm = ({
 	const [previewing, setPreviewing] = useState(false);
 	const [confirmSkip, setConfirmSkip] = useState(false);
 	const [reminderChanged, setReminderChanged] = useState(false);
+	const initialRotation = details.series?.rotationMemberIds ?? null;
+	const [rotation, setRotation] = useState(initialRotation);
+	const initialOverride = details.occurrence?.assignment?.override ?? null;
+	const [override, setOverride] = useState(initialOverride);
 	const utils = trpc.useUtils();
 	const series = scope === "series";
 	const flexible = scope === "flexible";
@@ -92,6 +97,9 @@ const TimingForm = ({
 	const skip = trpc.assignedTasks.skipOccurrence.useMutation({ onSuccess: onSaved, onError: failed });
 	const canEditTiming = series || occurrence?.canEdit;
 	const canEdit = canEditTiming || flexible || occurrence?.canSetReminder;
+	const validRotation = !series || !rotation || rotation.length >= 2;
+	const rotationChanged = series && JSON.stringify(rotation) !== JSON.stringify(initialRotation);
+	const reassigned = scope === "occurrence" && override?.memberId !== initialOverride?.memberId;
 	const pending = previewing || save.isPending || skip.isPending;
 	const local = initial?.local ?? emptyTiming;
 	const previewTiming = preview ? preview.timing : initial?.timing;
@@ -104,7 +112,7 @@ const TimingForm = ({
 
 	const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
-		if (pending || !canEdit) return;
+		if (pending || !canEdit || !validRotation) return;
 		const form = new FormData(event.currentTarget);
 		const field = (name: keyof TaskTimingInput) => String(form.get(name) ?? "") || null;
 		const interval = TASK_SCHEDULE_INTERVALS.find((value) => value === Number(form.get("interval")));
@@ -132,6 +140,8 @@ const TimingForm = ({
 			interval,
 			position: series ? details.series?.position : undefined,
 			reminder: reminderInput?.data,
+			rotationMemberIds: rotationChanged ? rotation : undefined,
+			occurrenceAssignee: reassigned ? override : undefined,
 		};
 		setError(null);
 		const submitter = (event.nativeEvent as SubmitEvent).submitter;
@@ -163,6 +173,25 @@ const TimingForm = ({
 				</p>
 			) : null}
 			<fieldset className="grid gap-2" disabled={pending || !canEdit}>
+				{series ? (
+					<SeriesAssigneeField
+						members={details.assignmentMembers}
+						defaultAssigneeId={details.defaultAssigneeId}
+						rotation={rotation}
+						onChange={(value) => {
+							setRotation(value);
+							setPreview(null);
+						}}
+					/>
+				) : !flexible && occurrence?.assignment?.canReassign ? (
+					<OccurrenceAssigneeField
+						members={details.assignmentMembers}
+						assigneeId={occurrence.assignment.assigneeId}
+						initialOverride={initialOverride}
+						value={override}
+						onChange={setOverride}
+					/>
+				) : null}
 				{series ? (
 					<label className="grid gap-1 text-sm">
 						{t("Repeats")}
@@ -243,8 +272,15 @@ const TimingForm = ({
 			</div>
 			{canEdit ? (
 				<div className="flex flex-wrap gap-2">
-					<Button type="submit" value="save" size="sm" disabled={pending || (!canEditTiming && !reminderChanged)}>
-						{flexible || !canEditTiming
+					<Button
+						type="submit"
+						value="save"
+						size="sm"
+						disabled={pending || !validRotation || (!canEditTiming && !reminderChanged && !reassigned)}
+					>
+						{rotationChanged || reassigned
+							? t("Save changes")
+							: flexible || !canEditTiming
 							? t("Save reminder")
 							: reminderChanged
 								? t("Save task details")
@@ -255,7 +291,7 @@ const TimingForm = ({
 						value="preview"
 						size="sm"
 						variant="outline"
-						disabled={pending || (!canEditTiming && !reminderChanged)}
+						disabled={pending || !validRotation || (!canEditTiming && !reminderChanged && !reassigned)}
 					>
 						{flexible || !canEditTiming ? t("Preview reminder") : t("Preview timing")}
 					</Button>

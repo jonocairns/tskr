@@ -1,5 +1,6 @@
 import "server-only";
 
+import { Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
@@ -35,10 +36,12 @@ import {
 	notifyTaskCompleted,
 	writePresetCompletion,
 } from "@/server/presetCompletion";
+import { occurrenceAssigneeSchema, readTaskRotation, rotationMemberIdsSchema } from "@/server/taskRotations";
 import {
 	materializeHouseholdTaskOccurrences,
 	previewTaskTiming,
 	readTaskTimingDetails,
+	refreshTaskOccurrenceAssignee,
 	saveTaskTiming,
 	skipTaskOccurrence,
 } from "@/server/taskSchedules";
@@ -98,13 +101,21 @@ const deleteAssignedTaskSchema = z.object({
 	id: z.string(),
 });
 
-const taskTimingEditSchema = completeAssignedTaskSchema.extend({
-	scope: z.enum(["occurrence", "series", "flexible"]),
-	timing: taskTimingSchema,
-	interval: taskScheduleIntervalSchema.optional(),
-	position: z.number().int().nonnegative().optional(),
-	reminder: reminderInputSchema.optional(),
-});
+const taskTimingEditSchema = completeAssignedTaskSchema
+	.extend({
+		scope: z.enum(["occurrence", "series", "flexible"]),
+		timing: taskTimingSchema,
+		interval: taskScheduleIntervalSchema.optional(),
+		position: z.number().int().nonnegative().optional(),
+		reminder: reminderInputSchema.optional(),
+		rotationMemberIds: rotationMemberIdsSchema.nullish(),
+		occurrenceAssignee: occurrenceAssigneeSchema.nullish(),
+	})
+	.refine(
+		(input) =>
+			(input.occurrenceAssignee === undefined || input.scope === "occurrence") &&
+			(input.rotationMemberIds === undefined || input.scope === "series"),
+	);
 
 const getTimingActor = (ctx: { session: { user: { id: string } }; household: { membership: { role: string } } }) => ({
 	userId: ctx.session.user.id,
@@ -224,7 +235,17 @@ export const assignedTasksRouter = router({
 			await lockAssignedTask(tx, id, householdId);
 			const task = await tx.assignedTask.findFirst({
 				where: { id, householdId, archivedAt: null },
-				include: { schedule: { select: { id: true } } },
+				include: {
+					schedule: {
+						select: {
+							id: true,
+							versions: {
+								orderBy: { firstPosition: "desc" },
+								select: { firstPosition: true, rotation: true },
+							},
+						},
+					},
+				},
 			});
 			if (!task) {
 				throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
@@ -234,7 +255,10 @@ export const assignedTasksRouter = router({
 				throw new TRPCError({ code: "BAD_REQUEST", message: "Use task details to edit this occurrence" });
 			}
 			if (task.schedule) {
+				const { versions } = task.schedule;
+				const latestRotation = versions.findIndex(readTaskRotation);
 				if (
+					latestRotation === 0 ||
 					input.isRecurring !== undefined ||
 					input.cadenceTarget !== undefined ||
 					input.cadenceIntervalMinutes !== undefined
@@ -249,8 +273,11 @@ export const assignedTasksRouter = router({
 					where: {
 						occurrenceScheduleId: task.schedule.id,
 						availableAt: { gt: new Date() },
+						// Preserve moved occurrences that still belong to an earlier rotating version.
+						schedulePosition: latestRotation > 0 ? { gte: versions[latestRotation - 1].firstPosition } : undefined,
 						archivedAt: null,
 						skippedAt: null,
+						occurrenceAssigneeOverride: { equals: Prisma.DbNull },
 						logs: { none: {} },
 					},
 					data: { assignedToId: input.assigneeId },
@@ -339,6 +366,7 @@ export const assignedTasksRouter = router({
 					presetId: selected.preset.id,
 					occurrenceScheduleId: selected.occurrenceScheduleId,
 					at: time.at,
+					assigneeAt: time.submittedAt,
 				};
 				await materializeHouseholdTaskOccurrences(tx, scope);
 				const candidates = await findTaskCompletionCandidates(tx, scope);
@@ -373,15 +401,19 @@ export const assignedTasksRouter = router({
 					timeZone: task.household.timeZone ?? DEFAULT_TIME_ZONE,
 				});
 			}
+			const assignment = isAssignedTaskInWindow(task, time.submittedAt)
+				? await refreshTaskOccurrenceAssignee(tx, task)
+				: null;
+			const completionTask = assignment ? { ...task, ...assignment } : task;
 
 			const entry = await writePresetCompletion(tx, {
 				householdId,
 				userId,
 				preset: task.preset,
-				task,
+				task: completionTask,
 				...time,
 			});
-			return { entry, task };
+			return { entry, task: completionTask };
 		});
 
 		await notifyTaskCompleted({ householdId, user: ctx.session.user, entry, task });
