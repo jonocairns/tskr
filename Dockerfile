@@ -32,6 +32,7 @@ RUN corepack enable \
 
 FROM base AS runner
 ENV NODE_ENV=production
+ENV TSKR_SCHEDULED_PUSH_WORKER=1
 ENV PORT=3000
 # Next.js standalone reads HOSTNAME; Docker otherwise supplies the container ID.
 ENV HOSTNAME=0.0.0.0

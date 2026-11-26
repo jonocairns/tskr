@@ -16,7 +16,15 @@ import { getServerT } from "@/lib/i18nServer";
 import { prisma } from "@/lib/prisma";
 import { getRewardBadgeData } from "@/lib/rewardBadgeData";
 import { getHouseholdContext } from "@/lib/serverAuth";
-import { buildTasksHref, getSingleSearchParamValue, resolveTasksTab, type TasksSearchParams } from "@/lib/tasks/href";
+import {
+	buildRemindedTasksHref,
+	buildTasksHref,
+	getSingleSearchParamValue,
+	REMINDED_TASKS_ANCHOR,
+	readReminderSignInHref,
+	resolveTasksTab,
+	type TasksSearchParams,
+} from "@/lib/tasks/href";
 import { getTaskSuggestions, getTasksManageData, getTasksTodoPageData } from "@/lib/tasks/queries";
 import { cn } from "@/lib/utils";
 import { parseWeekViewRange } from "@/lib/week-view/buildTimeline";
@@ -33,7 +41,13 @@ type Props = {
 const TasksPage = async ({ params, searchParams }: Props) => {
 	const { householdId } = await params;
 	const resolvedSearchParams = searchParams ? await searchParams : {};
-	const { session, userId, membership } = await getHouseholdContext(householdId);
+	const reminderId = getSingleSearchParamValue(resolvedSearchParams.reminder);
+	const reminderUserId = getSingleSearchParamValue(resolvedSearchParams.userId);
+	const reminderHref =
+		reminderId && reminderUserId
+			? readReminderSignInHref(buildRemindedTasksHref(householdId, reminderUserId, reminderId))
+			: null;
+	const { session, userId, membership } = await getHouseholdContext(householdId, reminderHref);
 	const tab = resolveTasksTab(resolvedSearchParams, membership.role);
 	const t = await getServerT(session.user.language ?? DEFAULT_LANGUAGE);
 	const [settings, householdMembers, cookieStore, rewardBadge] = await Promise.all([
@@ -92,6 +106,7 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 						actingUserId: userId,
 						userId: selectedUserId,
 						timeZone: settings.timeZone,
+						reminderId,
 					}),
 					getTaskSuggestions(householdId),
 				])
@@ -206,6 +221,29 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 				<Card>
 					<CardHeader>{controls}</CardHeader>
 					<CardContent className="space-y-6">
+						{todoData?.remindedEntries ? (
+							<section
+								id={REMINDED_TASKS_ANCHOR}
+								aria-labelledby="reminded-tasks-title"
+								className="space-y-3 rounded-md border p-3"
+							>
+								<h2 id="reminded-tasks-title" className="font-semibold">
+									{t("Reminded tasks")}
+								</h2>
+								{todoData.remindedEntries.length ? (
+									<AssignedTaskTable
+										householdId={householdId}
+										entries={todoData.remindedEntries}
+										collapseOthers={false}
+										{...settings}
+									/>
+								) : (
+									<p className="text-sm text-muted-foreground">
+										{t("These tasks are no longer available to complete.")}
+									</p>
+								)}
+							</section>
+						) : null}
 						<QuickAddTask householdId={householdId} suggestions={taskSuggestions} />
 						{todoData?.hiddenOwnTasks.length ? (
 							<details className="space-y-2 text-sm">

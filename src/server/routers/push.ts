@@ -3,8 +3,11 @@ import "server-only";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { getServerT } from "@/lib/i18nServer";
+import { defaultNotificationPreferences } from "@/lib/notificationPreferences";
 import { prisma } from "@/lib/prisma";
 import { broadcastPush, isPushConfigured } from "@/lib/push";
+import { clockTimeSchema } from "@/lib/taskReminders";
+import { lockAssignedTask } from "@/server/assignedTaskState";
 import { householdProcedure, protectedProcedure, publicProcedure, router } from "@/server/trpc";
 import { config } from "@/server-config";
 
@@ -24,7 +27,53 @@ const testPushSchema = z.object({
 	householdId: z.string().min(1),
 });
 
+const preferencesEditSchema = testPushSchema.extend({
+	taskReminders: z.boolean().optional(),
+	householdActivity: z.boolean().optional(),
+	quietHours: z
+		.object({ from: clockTimeSchema, until: clockTimeSchema })
+		.refine(({ from, until }) => from !== until)
+		.nullable()
+		.optional(),
+});
+
 export const pushRouter = router({
+	preferences: householdProcedure(testPushSchema).query(async ({ ctx }) => {
+		const member = await prisma.householdMember.findUniqueOrThrow({
+			where: { householdId_userId: { householdId: ctx.household.id, userId: ctx.session.user.id } },
+			select: { notificationPreference: true, household: { select: { timeZone: true } } },
+		});
+		const { taskReminders, householdActivity, quietFrom, quietUntil } =
+			member.notificationPreference ?? defaultNotificationPreferences;
+		return { taskReminders, householdActivity, quietFrom, quietUntil, timeZone: member.household.timeZone };
+	}),
+
+	updatePreferences: householdProcedure(preferencesEditSchema).mutation(async ({ ctx, input }) =>
+		prisma.$transaction(async (tx) => {
+			const householdId = ctx.household.id;
+			await lockAssignedTask(tx, "", householdId);
+			const member = await tx.householdMember.findUnique({
+				where: { householdId_userId: { householdId, userId: ctx.session.user.id } },
+				select: { id: true, household: { select: { timeZone: true } } },
+			});
+			if (!member) throw new TRPCError({ code: "FORBIDDEN", message: "You are not a member of this household" });
+			const { taskReminders, householdActivity, quietHours } = input;
+			const update = {
+				taskReminders,
+				householdActivity,
+				...(quietHours === undefined
+					? {}
+					: { quietFrom: quietHours?.from ?? null, quietUntil: quietHours?.until ?? null }),
+			};
+			const result = await tx.notificationPreference.upsert({
+				where: { membershipId: member.id },
+				create: { ...update, membershipId: member.id },
+				update,
+			});
+			return { ...result, timeZone: member.household.timeZone };
+		}),
+	),
+
 	getPublicKey: publicProcedure.query(() => {
 		const publicKey = config.vapidPublicKey;
 

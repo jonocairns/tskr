@@ -11,6 +11,7 @@ import {
 } from "@/lib/presetInput";
 import { createPresetWithOrdering } from "@/lib/presetTaskOrderManagement";
 import { prisma } from "@/lib/prisma";
+import { reminderInputSchema } from "@/lib/taskReminders";
 import { taskScheduleIntervalSchema, taskTimingSchema } from "@/lib/taskTiming";
 import { DEFAULT_TIME_ZONE } from "@/lib/timeZones";
 import {
@@ -80,10 +81,11 @@ const deleteAssignedTaskSchema = z.object({
 });
 
 const taskTimingEditSchema = completeAssignedTaskSchema.extend({
-	scope: z.enum(["occurrence", "series"]),
+	scope: z.enum(["occurrence", "series", "flexible"]),
 	timing: taskTimingSchema,
 	interval: taskScheduleIntervalSchema.optional(),
 	position: z.number().int().nonnegative().optional(),
+	reminder: reminderInputSchema.optional(),
 });
 
 const getTimingActor = (ctx: { session: { user: { id: string } }; household: { membership: { role: string } } }) => ({

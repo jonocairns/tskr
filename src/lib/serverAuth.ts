@@ -19,11 +19,14 @@ export type HouseholdContext = {
 	membership: HouseholdMembership;
 };
 
-export async function getHouseholdContext(householdId: string): Promise<HouseholdContext> {
+export async function getHouseholdContext(
+	householdId: string,
+	reminderHref?: string | null,
+): Promise<HouseholdContext> {
 	const session = await getServerSession(authOptions);
 
 	if (!session?.user?.id) {
-		redirect("/");
+		redirect(reminderHref ? `/?reminderReturn=${encodeURIComponent(reminderHref)}` : "/");
 	}
 
 	const userId = session.user.id;

@@ -29,10 +29,14 @@ test("moves one calendar occurrence without moving the next pickup", async ({ pa
 	await editor.getByLabel("Repeats").selectOption({ label: "Weekly" });
 	await editor.getByLabel("Show on To do").fill(`${tuesday}T18:00`);
 	await editor.getByLabel("By", { exact: true }).fill(`${wednesday}T07:00`);
+	await editor.getByLabel("Remind me").selectOption("DEADLINE");
+	await editor.getByLabel("Minutes before deadline").fill("660");
+	await editor.getByRole("combobox", { name: "Remind", exact: true }).selectOption({ label: "Avery Approver" });
 	await editor.getByRole("button", { name: "Preview timing" }).click();
 	await expect(editor).toContainText("Next occurrence");
 	await expect(editor).toContainText(/Due .*07:00/);
-	await editor.getByRole("button", { name: "Save timing" }).click();
+	await expect(editor).toContainText(/Reminds Avery Approver .*20:00/);
+	await editor.getByRole("button", { name: "Save task details" }).click();
 	await expect(editor).toBeHidden();
 	await expect(page.getByRole("row").filter({ hasText: "Put the bins out" })).toContainText("Calendar schedule");
 
@@ -48,6 +52,8 @@ test("moves one calendar occurrence without moving the next pickup", async ({ pa
 	await expect(editor.getByLabel("By", { exact: true })).toHaveValue(`${wednesday}T07:00`);
 	await editor.getByLabel("Show on To do").fill(`${wednesday}T18:00`);
 	await editor.getByLabel("By", { exact: true }).fill(`${thursday}T07:00`);
+	await editor.getByRole("button", { name: "Preview timing" }).click();
+	await expect(editor).toContainText(/Reminds Avery Approver .*20:00/);
 	await editor.getByRole("button", { name: "Save timing" }).click();
 	await expect(editor).toBeHidden();
 

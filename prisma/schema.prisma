@@ -218,6 +218,8 @@ model HouseholdMember {
   household                Household     @relation(fields: [householdId], references: [id], onDelete: Cascade)
   user                     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   mcpTaskCredentials       McpTaskCredential[]
+  notificationPreference   NotificationPreference?
+  scheduledPushDeliveries  ScheduledPushDelivery[]
 
   @@unique([householdId, userId])
   @@index([householdId])
@@ -442,6 +444,7 @@ model AssignedTask {
   occurrenceOverridden   Boolean            @default(false)
   skippedAt              DateTime?
   schedule               TaskSchedule?      @relation("TaskScheduleSource")
+  reminder               TaskReminder?
 
   @@unique([occurrenceScheduleId, schedulePosition])
 
@@ -503,4 +506,79 @@ model TaskScheduleVersion {
   expiresLocal   String?
 
   @@id([scheduleId, firstPosition])
+}
+
+enum TaskReminderMode {
+  OFF
+  EXPLICIT
+  DEADLINE
+  CYCLE
+}
+
+// A source task can provide the default for its series. An occurrence can override it.
+model TaskReminder {
+  taskId                String           @id
+  task                  AssignedTask     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  mode                  TaskReminderMode
+  explicitAt            DateTime?
+  minutesBeforeDeadline Int?
+  cycleDay              Int?
+  cycleTime             String?
+  // Retain the selected membership identity after departure, without falling back to another member.
+  openRecipientMemberId String?
+}
+
+model NotificationPreference {
+  membershipId      String          @id
+  membership        HouseholdMember @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  taskReminders     Boolean         @default(false)
+  householdActivity Boolean         @default(true)
+  quietFrom         String?
+  quietUntil        String?
+}
+
+enum ScheduledPushStatus {
+  SENDING
+  RETRY
+  SENT
+  SKIPPED
+  FAILED
+  AMBIGUOUS
+}
+
+model ScheduledPushDelivery {
+  id           String              @id @default(cuid())
+  membershipId String
+  membership   HouseholdMember     @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  kind         String
+  scheduledAt  DateTime
+  status       ScheduledPushStatus
+  attemptedAt  DateTime?
+  retryAt      DateTime?
+  items        ScheduledPushItem[]
+  devices      ScheduledPushDevice[]
+
+  @@unique([membershipId, kind, scheduledAt])
+  @@index([status, attemptedAt])
+}
+
+model ScheduledPushItem {
+  membershipId String
+  kind         String
+  logicalKey   String
+  deliveryId   String
+  delivery     ScheduledPushDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  taskId       String
+
+  @@id([membershipId, kind, logicalKey])
+  @@index([deliveryId])
+}
+
+model ScheduledPushDevice {
+  deliveryId     String
+  delivery       ScheduledPushDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  subscriptionId String
+  status         ScheduledPushStatus
+
+  @@id([deliveryId, subscriptionId])
 }

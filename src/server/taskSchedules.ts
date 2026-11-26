@@ -1,10 +1,11 @@
 import "server-only";
 
 import { Temporal } from "@js-temporal/polyfill";
-import type { AssignedTask, TaskScheduleVersion } from "@prisma/client";
+import type { AssignedTask, TaskReminder, TaskScheduleVersion } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 import { getAssignedTaskEligibility, getAssignedTaskPeriodBounds } from "@/lib/assignedTasks";
 import { prisma } from "@/lib/prisma";
+import type { ReminderInput } from "@/lib/taskReminders";
 import {
 	getDefaultScheduleOpening,
 	getTaskScheduleLocal,
@@ -24,15 +25,25 @@ import {
 	toTaskLocal,
 } from "@/lib/taskTiming";
 import { lockAssignedTask } from "@/server/assignedTaskState";
+import {
+	getReminderInput,
+	getReminderMembers,
+	getReminderPreview,
+	resolveReminderInput,
+	writeTaskReminder,
+} from "@/server/taskReminderSettings";
 
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type Schedule = {
 	id: string;
-	source: AssignedTask;
+	source: AssignedTask & { reminder?: TaskReminder | null };
 	versions: TaskScheduleVersion[];
 };
 
-const scheduleInclude = { source: true, versions: { orderBy: { firstPosition: "asc" } } } as const;
+const scheduleInclude = {
+	source: { include: { reminder: true } },
+	versions: { orderBy: { firstPosition: "asc" } },
+} as const;
 
 const scheduleWhere = (householdId: string, presetId?: string) => ({
 	source: { householdId, presetId, archivedAt: null, preset: { archivedAt: null } },
@@ -167,6 +178,7 @@ const buildTemplate = (timing: TaskTimingInput, interval: number, position: numb
 };
 
 const timingDetailsInclude = {
+	reminder: true,
 	household: { select: { timeZone: true } },
 	_count: { select: { logs: true } },
 	schedule: { include: scheduleInclude },
@@ -186,14 +198,21 @@ const getTimingContext = async (
 		include: timingDetailsInclude,
 	});
 	if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
-	if (!actor.canManage && !canEditOwnTaskTiming(task, actor.userId)) {
-		throw new TRPCError({ code: "FORBIDDEN", message: "You cannot change this task's timing" });
+	const canEditTiming = actor.canManage || canEditOwnTaskTiming(task, actor.userId);
+	if (!canEditTiming && task.assignedToId !== actor.userId) {
+		throw new TRPCError({ code: "FORBIDDEN", message: "You cannot change this task's details" });
 	}
-	return { task, schedule: task.schedule ?? task.occurrenceSchedule, timeZone: task.household.timeZone, actor };
+	return {
+		task,
+		schedule: task.schedule ?? task.occurrenceSchedule,
+		timeZone: task.household.timeZone,
+		actor,
+		canEditTiming,
+	};
 };
 
 type TimingContext = Awaited<ReturnType<typeof getTimingContext>>;
-type TimingScope = "occurrence" | "series";
+type TimingScope = "occurrence" | "series" | "flexible";
 
 const getNextSeriesPosition = (versions: TaskScheduleTemplate[], now: Date) => {
 	for (const [index, version] of versions.entries()) {
@@ -219,7 +238,7 @@ const getEditableOccurrence = async (
 			logs: { none: {} },
 		},
 		orderBy: [{ availableAt: "asc" }, { schedulePosition: "asc" }],
-		include: { _count: { select: { logs: true } } },
+		include: { reminder: true, _count: { select: { logs: true } } },
 	});
 };
 
@@ -255,6 +274,7 @@ const getSeriesPreview = async (
 	schedule: Schedule | null,
 	now: Date,
 	template: TaskScheduleTemplate | null = null,
+	newSeriesAssignee: string | null = null,
 ) => {
 	const current = schedule?.versions ?? [];
 	const versions = template
@@ -266,11 +286,10 @@ const getSeriesPreview = async (
 				where: {
 					occurrenceScheduleId: schedule.id,
 					OR: [{ schedulePosition: { gte: next.position } }, { availableAt: { gt: now } }],
-					NOT: template
-						? { ...replaceableOccurrenceWhere, schedulePosition: { gte: template.firstPosition } }
-						: undefined,
 				},
 				include: {
+					reminder: true,
+					_count: { select: { logs: true } },
 					logs: {
 						where: { revertedAt: null, status: { in: ["PENDING", "APPROVED"] } },
 						select: { createdAt: true },
@@ -280,16 +299,41 @@ const getSeriesPreview = async (
 			})
 		: [];
 	const kept = new Set<number>();
-	const candidates: (ResolvedTaskTiming & { position: number; timeZone: string; availableAt: Date })[] = [];
-	const addCandidate = (timing: ResolvedTaskTiming, position: number, timeZone: string) => {
+	const replaced = new Map<number, (typeof rows)[number]>();
+	const candidates: (ResolvedTaskTiming & {
+		position: number;
+		timeZone: string;
+		availableAt: Date;
+		assignedToId: string | null;
+		reminderOverride: TaskReminder | null;
+	})[] = [];
+	const addCandidate = (
+		timing: ResolvedTaskTiming,
+		position: number,
+		timeZone: string,
+		assignedToId: string | null,
+		reminderOverride: TaskReminder | null,
+	) => {
 		const { availableAt, expiresAt } = timing;
 		if (!availableAt || availableAt <= now || !expiresAt || expiresAt <= availableAt) return false;
-		candidates.push({ ...timing, availableAt, position, timeZone });
+		candidates.push({ ...timing, availableAt, position, timeZone, assignedToId, reminderOverride });
 		return true;
 	};
 	for (const row of rows) {
 		const position = row.schedulePosition;
 		if (position == null) continue;
+		if (
+			template &&
+			position >= template.firstPosition &&
+			row.status === "ACTIVE" &&
+			!row.archivedAt &&
+			!row.skippedAt &&
+			!row.occurrenceOverridden &&
+			!row._count.logs
+		) {
+			replaced.set(position, row);
+			continue;
+		}
 		kept.add(position);
 		const version = getVersion(versions, position);
 		if (
@@ -298,7 +342,7 @@ const getSeriesPreview = async (
 			getAssignedTaskEligibility({ task: row, logs: row.logs, now: row.availableAt, timeZone: version.timeZone })
 				.isActive
 		) {
-			addCandidate(getOccurrenceTiming(row), position, version.timeZone);
+			addCandidate(getOccurrenceTiming(row), position, version.timeZone, row.assignedToId, row.reminder);
 		}
 	}
 	// Preview unseen positions and proposed edits without materializing or modifying any rows.
@@ -309,7 +353,15 @@ const getSeriesPreview = async (
 		for (let position = start; position < end && remaining > 0; position++) {
 			if (
 				!kept.has(position) &&
-				addCandidate(getSeriesTiming(versions, version, position), position, version.timeZone)
+				addCandidate(
+					getSeriesTiming(versions, version, position),
+					position,
+					version.timeZone,
+					replaced.has(position)
+						? (replaced.get(position)?.assignedToId ?? null)
+						: (schedule?.source.assignedToId ?? newSeriesAssignee),
+					replaced.get(position)?.reminder ?? null,
+				)
 			) {
 				remaining--;
 			}
@@ -319,6 +371,32 @@ const getSeriesPreview = async (
 		(left, right) => left.availableAt.getTime() - right.availableAt.getTime() || left.position - right.position,
 	);
 	return { timing: candidates[0] ?? null, following: candidates[1] ?? null };
+};
+
+const getSeriesReminder = (schedule: Schedule | null) => {
+	const reminder = schedule?.source.reminder;
+	return reminder?.mode === "DEADLINE" || reminder?.mode === "OFF" ? reminder : null;
+};
+
+const withOccurrenceReminder = (
+	candidate: Awaited<ReturnType<typeof getSeriesPreview>>["timing"] | null,
+	rule: TaskReminder | Omit<TaskReminder, "taskId"> | null,
+	now: Date,
+	members: Awaited<ReturnType<typeof getReminderMembers>>,
+) => {
+	if (!candidate) return null;
+	const { reminderOverride, assignedToId, ...timing } = candidate;
+	return {
+		...timing,
+		assignedToId,
+		reminder: getReminderPreview(
+			reminderOverride ?? rule,
+			{ ...timing, assignedToId, isRecurring: false, cadenceIntervalMinutes: 1 },
+			now,
+			timing.timeZone,
+			members,
+		),
+	};
 };
 
 export const readTaskTimingDetails = async ({
@@ -336,13 +414,22 @@ export const readTaskTimingDetails = async ({
 	const { task, schedule, timeZone } = context;
 	const occurrence = await getEditableOccurrence(prisma, context, now);
 	const next = schedule ? getNextSeriesPosition(schedule.versions, now) : null;
-	const preview = schedule ? await getSeriesPreview(prisma, schedule, now) : null;
+	const members = await getReminderMembers(prisma, householdId);
+	const seriesReminder = getSeriesReminder(schedule);
+	const candidates = schedule ? await getSeriesPreview(prisma, schedule, now) : null;
+	const timing = withOccurrenceReminder(candidates?.timing ?? null, seriesReminder, now, members);
+	const following = withOccurrenceReminder(candidates?.following ?? null, seriesReminder, now, members);
 	const occurrenceZone =
 		occurrence?.schedulePosition == null
 			? timeZone
 			: ((schedule && getVersion(schedule.versions, occurrence.schedulePosition)?.timeZone) ?? timeZone);
 	return {
 		timeZone,
+		members,
+		canManage: actor.canManage,
+		isFlexible: task.isRecurring && !schedule,
+		seriesAssigneeId: schedule ? schedule.source.assignedToId : task.assignedToId,
+		seriesReminder: getReminderInput(seriesReminder, timeZone, false),
 		cadenceIntervalMinutes: task.cadenceIntervalMinutes,
 		isScheduled: Boolean(schedule),
 		canCreateSeries: actor.canManage && !schedule,
@@ -355,22 +442,37 @@ export const readTaskTimingDetails = async ({
 					id: occurrence.id,
 					local: getLocalInputs(occurrence, occurrenceZone),
 					timeZone: occurrenceZone,
-					timing: getOccurrenceTiming(occurrence),
-					canEdit: !occurrence.skippedAt && !occurrence._count.logs && occurrence.status === "ACTIVE",
+					timing: {
+						...getOccurrenceTiming(occurrence),
+						reminder: getReminderPreview(
+							occurrence.reminder ?? seriesReminder,
+							occurrence,
+							now,
+							occurrenceZone,
+							members,
+						),
+					},
+					assignedToId: occurrence.assignedToId,
+					reminderInput: getReminderInput(occurrence.reminder, occurrenceZone, Boolean(schedule)),
+					canEdit:
+						context.canEditTiming && !occurrence.skippedAt && !occurrence._count.logs && occurrence.status === "ACTIVE",
+					canSetReminder:
+						!occurrence.skippedAt &&
+						occurrence.status === "ACTIVE" &&
+						(actor.canManage || occurrence.assignedToId === actor.userId),
 				}
 			: null,
-		series:
-			next && preview
-				? {
-						position: next.position,
-						local: getTaskScheduleLocal(next.version, next.position),
-						interval: next.version.interval,
-						timeZone: next.version.timeZone,
-						...preview,
-					}
-				: null,
-		following:
-			(preview?.timing?.position === occurrence?.schedulePosition ? preview?.following : preview?.timing) ?? null,
+		series: next
+			? {
+					position: next.position,
+					local: getTaskScheduleLocal(next.version, next.position),
+					interval: next.version.interval,
+					timeZone: next.version.timeZone,
+					timing,
+					following,
+				}
+			: null,
+		following: (timing?.position === occurrence?.schedulePosition ? following : timing) ?? null,
 	};
 };
 
@@ -379,6 +481,7 @@ type TimingEdit = {
 	timing: TaskTimingInput;
 	interval?: number;
 	position?: number;
+	reminder?: ReminderInput;
 };
 
 const preserveSeriesAnchor = (template: TaskScheduleTemplate, version: TaskScheduleTemplate) => {
@@ -398,14 +501,22 @@ const preserveSeriesAnchor = (template: TaskScheduleTemplate, version: TaskSched
 
 const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => {
 	const { task, schedule, timeZone, actor } = context;
+	if (edit.scope === "flexible") {
+		if (!task.isRecurring || schedule || task.status !== "ACTIVE") throw badTiming("This task has no flexible cycle.");
+		return { scope: edit.scope, timing: getOccurrenceTiming(task), timeZone };
+	}
 	if (edit.scope === "occurrence") {
-		if (task.schedule || task.isRecurring || task.skippedAt || task.status !== "ACTIVE" || task._count.logs) {
+		if (task.schedule || task.isRecurring || task.skippedAt || task.status !== "ACTIVE") {
 			throw badTiming("This task cannot be rescheduled.");
 		}
 		const position = task.schedulePosition ?? 0;
 		const version = schedule && getVersion(schedule.versions, position);
 		const zone = version?.timeZone ?? timeZone;
-		if (sameLocalTiming(edit.timing, getLocalInputs(task, zone))) {
+		const unchanged = sameLocalTiming(edit.timing, getLocalInputs(task, zone));
+		if ((!context.canEditTiming || task._count.logs) && (!edit.reminder || !unchanged)) {
+			throw badTiming("This task cannot be rescheduled.");
+		}
+		if (unchanged) {
 			return { scope: edit.scope, timing: getOccurrenceTiming(task), timeZone: zone };
 		}
 		if (!schedule) {
@@ -489,12 +600,54 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 
 type TimingRequest = { householdId: string; id: string; actor: Actor; edit: TimingEdit };
 
+const getTimingEditPreview = async (
+	db: Pick<TransactionClient, "assignedTask" | "householdMember">,
+	context: TimingContext,
+	edit: TimingEdit,
+	now: Date,
+) => {
+	const { task, schedule } = context;
+	const plan = planTimingEdit(context, edit, now);
+	const members = await getReminderMembers(db, task.householdId);
+	const seriesReminder = getSeriesReminder(schedule);
+	const assignee = plan.scope === "series" && schedule ? schedule.source.assignedToId : task.assignedToId;
+	const { effective, write } = resolveReminderInput({
+		input: edit.reminder,
+		existing: plan.scope === "series" ? seriesReminder : task.reminder,
+		inherited: task.occurrenceScheduleId && plan.scope === "occurrence" ? seriesReminder : null,
+		timeZone: plan.timeZone,
+		scope: plan.scope,
+		members,
+		assignedToId: assignee,
+		canInherit: Boolean(task.occurrenceScheduleId) && plan.scope === "occurrence",
+	});
+	const { timing, following } =
+		plan.scope === "series"
+			? await getSeriesPreview(db, schedule, now, plan.template, assignee)
+			: { timing: null, following: null };
+	const result =
+		plan.scope === "series"
+			? {
+					timing: withOccurrenceReminder(timing, effective, now, members),
+					following: withOccurrenceReminder(following, effective, now, members),
+				}
+			: {
+					timing: {
+						...plan.timing,
+						reminder: getReminderPreview(effective, { ...task, ...plan.timing }, now, plan.timeZone, members),
+					},
+					following: null,
+				};
+	if (edit.reminder?.mode === "DEADLINE" && !(result.timing?.dueAt || result.following?.dueAt)) {
+		throw badTiming("Add a deadline before setting a reminder before it.");
+	}
+	return { plan, result: { scope: plan.scope, timeZone: plan.timeZone, ...result }, write };
+};
+
 export const previewTaskTiming = async ({ householdId, id, actor, edit }: TimingRequest) => {
 	const now = new Date();
 	const context = await getTimingContext(prisma, householdId, id, actor);
-	const plan = planTimingEdit(context, edit, now);
-	if (plan.scope === "occurrence") return { ...plan, template: null, following: null };
-	return { ...plan, ...(await getSeriesPreview(prisma, context.schedule, now, plan.template)) };
+	return (await getTimingEditPreview(prisma, context, edit, now)).result;
 };
 
 export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingRequest) =>
@@ -503,7 +656,12 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 		const now = new Date();
 		const context = await getTimingContext(tx, householdId, id, actor);
 		const { task, schedule, timeZone } = context;
-		const plan = planTimingEdit(context, edit, now);
+		const { plan, result, write } = await getTimingEditPreview(tx, context, edit, now);
+		const reminderTaskId = plan.scope === "series" && schedule ? schedule.source.id : task.id;
+		if (plan.scope === "flexible") {
+			await writeTaskReminder(tx, reminderTaskId, write);
+			return result;
+		}
 		if (plan.scope === "occurrence") {
 			if (!sameOccurrenceTiming(task, plan.timing)) {
 				await tx.assignedTask.update({
@@ -511,11 +669,12 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 					data: { ...plan.timing, occurrenceOverridden: Boolean(schedule) },
 				});
 			}
-			return { ...plan, template: null, following: null };
+			await writeTaskReminder(tx, reminderTaskId, write);
+			return result;
 		}
+		await writeTaskReminder(tx, reminderTaskId, write);
 		const { template } = plan;
-		const preview = await getSeriesPreview(tx, schedule, now, template);
-		if (!template) return { ...plan, ...preview };
+		if (!template) return result;
 
 		if (!schedule) {
 			const cadenceEndsAt = task.isRecurring
@@ -566,7 +725,7 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 			}
 		}
 		await materializeHouseholdTaskOccurrences(tx, { householdId, presetId: task.presetId, at: now });
-		return { ...plan, ...preview };
+		return result;
 	});
 
 export const skipTaskOccurrence = async ({ householdId, id, actor }: Omit<TimingRequest, "edit">) =>

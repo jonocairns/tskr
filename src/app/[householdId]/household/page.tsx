@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { DangerZone } from "@/components/household/DangerZone";
 import { HomeAssistantCard } from "@/components/household/HomeAssistantCard";
 import { InvitesCard } from "@/components/household/InvitesCard";
@@ -58,12 +59,15 @@ export default async function HouseholdPage({ params }: Props) {
 				/>
 			) : null}
 
-			<Card>
+			<Card id="device-notifications">
 				<CardHeader>
 					<div className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
 						<div className="min-w-0 flex-1 space-y-1.5">
 							<CardTitle className="text-xl">{t("Notifications")}</CardTitle>
-							<CardDescription>{t("Manage push notifications and task reminders for your household.")}</CardDescription>
+							<CardDescription>{t("Enable push notifications on this device.")}</CardDescription>
+							<Link className="text-sm underline underline-offset-4" href={`/${householdId}/settings`}>
+								{t("Notification preferences")}
+							</Link>
 						</div>
 						<PushNotifications householdId={householdId} variant="section" />
 					</div>

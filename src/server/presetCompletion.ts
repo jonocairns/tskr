@@ -93,7 +93,7 @@ export const notifyTaskCompleted = async ({
 						: t("{{actor}} completed {{task}}", params);
 			await broadcastPush(
 				{ title: t("Task completed"), body, url: "/", icon: "/icon-192.png", badge: "/icon-192.png" },
-				{ householdId, excludeUserId: userId },
+				{ householdId, excludeUserId: userId, householdActivity: true },
 			);
 		} catch (error) {
 			console.error("[push] notify failed", error);

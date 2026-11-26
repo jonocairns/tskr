@@ -4,6 +4,7 @@ import type { inferRouterOutputs } from "@trpc/server";
 import { CalendarClockIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useState } from "react";
+import { TaskReminderFields } from "@/components/TaskReminderFields";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/Popover";
@@ -11,6 +12,7 @@ import { useRelativeWhen } from "@/hooks/useRelativeWhen";
 import { formatCadenceInterval } from "@/lib/assignedTasksCadence";
 import type { DateFormat, TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
+import { reminderInputSchema } from "@/lib/taskReminders";
 import { TASK_SCHEDULE_INTERVALS, type TaskTimingInput } from "@/lib/taskTiming";
 import { trpc } from "@/lib/trpc/react";
 import type { AppRouter } from "@/server/routers/_app";
@@ -20,6 +22,7 @@ type RouterOutputs = inferRouterOutputs<AppRouter>;
 type Details = RouterOutputs["assignedTasks"]["timingDetails"];
 type Preview = RouterOutputs["assignedTasks"]["previewTiming"];
 type Timing = NonNullable<Details["occurrence"]>["timing"];
+type Scope = "occurrence" | "series" | "flexible";
 type Formats = { dateFormat: DateFormat; timeFormat: TimeFormat };
 type Props = Formats & { householdId: string; id: string; label: string };
 
@@ -41,6 +44,21 @@ const TimingPreview = ({
 			{timing.intendedAt ? <p>{t("Planned {{when}}", { when: when(timing.intendedAt) })}</p> : null}
 			{timing.dueAt ? <p>{t("Due {{when}}", { when: when(timing.dueAt) })}</p> : null}
 			{timing.expiresAt ? <p>{t("Closes {{when}}", { when: when(timing.expiresAt) })}</p> : null}
+			{timing.reminder?.at && timing.reminder.recipient ? (
+				<p>
+					{t("Reminds {{name}} {{when}}", {
+						name: timing.reminder.recipient.name ?? timing.reminder.recipient.email ?? t("Unknown"),
+						when: when(timing.reminder.at),
+					})}
+				</p>
+			) : null}
+			{timing.reminder && (!timing.reminder.inWindow || !timing.reminder.recipient) ? (
+				<p className="text-muted-foreground">
+					{timing.reminder.recipient
+						? t("This reminder falls outside the task's available time.")
+						: t("Choose a current member to receive this reminder.")}
+				</p>
+			) : null}
 		</div>
 	);
 };
@@ -53,15 +71,17 @@ const TimingForm = ({
 	id,
 	dateFormat,
 	timeFormat,
-}: Props & { details: Details; scope: "occurrence" | "series"; onSaved: () => void }) => {
+}: Props & { details: Details; scope: Scope; onSaved: () => void }) => {
 	const { t } = useTranslation();
 	const fieldId = useId();
 	const [preview, setPreview] = useState<Preview | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [previewing, setPreviewing] = useState(false);
 	const [confirmSkip, setConfirmSkip] = useState(false);
+	const [reminderChanged, setReminderChanged] = useState(false);
 	const utils = trpc.useUtils();
 	const series = scope === "series";
+	const flexible = scope === "flexible";
 	const occurrence = details.occurrence;
 	const initial = series ? (details.series ?? occurrence) : occurrence;
 	const zone = initial?.timeZone ?? details.timeZone;
@@ -70,13 +90,17 @@ const TimingForm = ({
 	const failed = (error: { message: string }) => setError(error.message);
 	const save = trpc.assignedTasks.saveTiming.useMutation({ onSuccess: onSaved, onError: failed });
 	const skip = trpc.assignedTasks.skipOccurrence.useMutation({ onSuccess: onSaved, onError: failed });
-	const canEdit = series || occurrence?.canEdit;
+	const canEditTiming = series || occurrence?.canEdit;
+	const canEdit = canEditTiming || flexible || occurrence?.canSetReminder;
 	const pending = previewing || save.isPending || skip.isPending;
 	const local = initial?.local ?? emptyTiming;
 	const previewTiming = preview ? preview.timing : initial?.timing;
 	const previewZone =
-		preview?.scope === "series" ? preview.timing?.timeZone : series ? details.series?.timing?.timeZone : undefined;
+		previewTiming && "timeZone" in previewTiming && typeof previewTiming.timeZone === "string"
+			? previewTiming.timeZone
+			: (preview?.timeZone ?? zone);
 	const following = series ? (preview ? preview.following : details.series?.following) : details.following;
+	const reminder = series ? details.seriesReminder : (occurrence?.reminderInput ?? { mode: "OFF" as const });
 
 	const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
@@ -84,13 +108,30 @@ const TimingForm = ({
 		const form = new FormData(event.currentTarget);
 		const field = (name: keyof TaskTimingInput) => String(form.get(name) ?? "") || null;
 		const interval = TASK_SCHEDULE_INTERVALS.find((value) => value === Number(form.get("interval")));
+		const reminderInput = reminderChanged
+			? reminderInputSchema.safeParse({
+					mode: form.get("reminderMode"),
+					local: form.get("reminderLocal"),
+					minutes: Number(form.get("reminderMinutes")),
+					day: Number(form.get("reminderDay")),
+					time: form.get("reminderTime"),
+					openRecipientMemberId: form.get("reminderRecipient") || null,
+				})
+			: null;
+		if (reminderInput && !reminderInput.success) {
+			setError(t("Check the reminder time and recipient."));
+			return;
+		}
 		const input = {
 			householdId,
 			id: taskId,
 			scope,
-			timing: { show: field("show"), at: field("at"), by: field("by"), expires: field("expires") },
+			timing: canEditTiming
+				? { show: field("show"), at: field("at"), by: field("by"), expires: field("expires") }
+				: local,
 			interval,
 			position: series ? details.series?.position : undefined,
+			reminder: reminderInput?.data,
 		};
 		setError(null);
 		const submitter = (event.nativeEvent as SubmitEvent).submitter;
@@ -138,26 +179,47 @@ const TimingForm = ({
 						</select>
 					</label>
 				) : null}
-				<label htmlFor={`${fieldId}-at`} className="grid gap-1 text-sm">
-					{t("At")}
-					<Input id={`${fieldId}-at`} name="at" type="datetime-local" defaultValue={local.at ?? ""} />
-				</label>
-				<label htmlFor={`${fieldId}-by`} className="grid gap-1 text-sm">
-					{t("By")}
-					<Input id={`${fieldId}-by`} name="by" type="datetime-local" defaultValue={local.by ?? ""} />
-				</label>
-				<label htmlFor={`${fieldId}-show`} className="grid gap-1 text-sm">
-					{t("Show on To do")}
-					<Input id={`${fieldId}-show`} name="show" type="datetime-local" defaultValue={local.show ?? ""} />
-				</label>
-				<label htmlFor={`${fieldId}-expires`} className="grid gap-1 text-sm">
-					{t("Expires at (optional)")}
-					<Input id={`${fieldId}-expires`} name="expires" type="datetime-local" defaultValue={local.expires ?? ""} />
-				</label>
+				{!flexible && canEditTiming ? (
+					<>
+						<label htmlFor={`${fieldId}-at`} className="grid gap-1 text-sm">
+							{t("At")}
+							<Input id={`${fieldId}-at`} name="at" type="datetime-local" defaultValue={local.at ?? ""} />
+						</label>
+						<label htmlFor={`${fieldId}-by`} className="grid gap-1 text-sm">
+							{t("By")}
+							<Input id={`${fieldId}-by`} name="by" type="datetime-local" defaultValue={local.by ?? ""} />
+						</label>
+						<label htmlFor={`${fieldId}-show`} className="grid gap-1 text-sm">
+							{t("Show on To do")}
+							<Input id={`${fieldId}-show`} name="show" type="datetime-local" defaultValue={local.show ?? ""} />
+						</label>
+						<label htmlFor={`${fieldId}-expires`} className="grid gap-1 text-sm">
+							{t("Expires at (optional)")}
+							<Input
+								id={`${fieldId}-expires`}
+								name="expires"
+								type="datetime-local"
+								defaultValue={local.expires ?? ""}
+							/>
+						</label>
+					</>
+				) : null}
+				<TaskReminderFields
+					initial={reminder}
+					scope={scope}
+					members={details.members}
+					isOpenTask={!(series ? details.seriesAssigneeId : occurrence?.assignedToId)}
+					canInherit={scope === "occurrence" && details.isScheduled}
+					onChange={() => setReminderChanged(true)}
+				/>
 			</fieldset>
 			<div aria-live="polite" className="space-y-2">
 				{previewTiming &&
-				(previewTiming.availableAt || previewTiming.intendedAt || previewTiming.dueAt || previewTiming.expiresAt) ? (
+				(previewTiming.availableAt ||
+					previewTiming.intendedAt ||
+					previewTiming.dueAt ||
+					previewTiming.expiresAt ||
+					previewTiming.reminder) ? (
 					<TimingPreview
 						{...{ dateFormat, timeFormat }}
 						timeZone={previewZone ?? zone}
@@ -181,13 +243,23 @@ const TimingForm = ({
 			</div>
 			{canEdit ? (
 				<div className="flex flex-wrap gap-2">
-					<Button type="submit" value="save" size="sm" disabled={pending}>
-						{t("Save timing")}
+					<Button type="submit" value="save" size="sm" disabled={pending || (!canEditTiming && !reminderChanged)}>
+						{flexible || !canEditTiming
+							? t("Save reminder")
+							: reminderChanged
+								? t("Save task details")
+								: t("Save timing")}
 					</Button>
-					<Button type="submit" value="preview" size="sm" variant="outline" disabled={pending}>
-						{t("Preview timing")}
+					<Button
+						type="submit"
+						value="preview"
+						size="sm"
+						variant="outline"
+						disabled={pending || (!canEditTiming && !reminderChanged)}
+					>
+						{flexible || !canEditTiming ? t("Preview reminder") : t("Preview timing")}
 					</Button>
-					{details.isScheduled && !series && !confirmSkip ? (
+					{details.isScheduled && !series && canEditTiming && !confirmSkip ? (
 						<Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setConfirmSkip(true)}>
 							{t("Skip occurrence")}
 						</Button>
@@ -223,10 +295,9 @@ const TimingEditor = (props: Props & { details: Details; onSaved: () => void }) 
 	const { details } = props;
 	const { t } = useTranslation();
 	const canSwitch =
-		Boolean(details.occurrence) && !details.cadenceEndsAt && (details.canCreateSeries || details.isScheduled);
-	const [scope, setScope] = useState<"occurrence" | "series">(
-		details.cadenceEndsAt || !details.occurrence ? "series" : "occurrence",
-	);
+		Boolean(details.occurrence) && details.canManage && (details.canCreateSeries || details.isScheduled);
+	const taskScope = details.isFlexible ? "flexible" : "occurrence";
+	const [scope, setScope] = useState<Scope>(details.occurrence ? taskScope : "series");
 	return (
 		<>
 			{canSwitch ? (
@@ -234,12 +305,12 @@ const TimingEditor = (props: Props & { details: Details; onSaved: () => void }) 
 					<legend className="sr-only">{t("Timing edit scope")}</legend>
 					<Button
 						type="button"
-						variant={scope === "occurrence" ? "secondary" : "ghost"}
+						variant={scope === taskScope ? "secondary" : "ghost"}
 						size="sm"
-						aria-pressed={scope === "occurrence"}
-						onClick={() => setScope("occurrence")}
+						aria-pressed={scope === taskScope}
+						onClick={() => setScope(taskScope)}
 					>
-						{details.isScheduled ? t("This occurrence") : t("This task")}
+						{details.isScheduled ? t("This occurrence") : details.isFlexible ? t("Flexible cycle") : t("This task")}
 					</Button>
 					<Button
 						type="button"

@@ -69,21 +69,17 @@ self.addEventListener("push", (event) => {
 	event.waitUntil(self.registration.showNotification(payload.title, options));
 });
 
+const openNotificationUrl = async (url) => {
+	const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+	for (const client of clients) {
+		if (!("navigate" in client)) continue;
+		const destination = await client.navigate(url).catch(() => null);
+		if (destination) return destination.focus();
+	}
+	return self.clients.openWindow ? self.clients.openWindow(url) : null;
+};
+
 self.addEventListener("notificationclick", (event) => {
 	event.notification.close();
-
-	const url = event.notification?.data?.url || "/";
-
-	event.waitUntil(
-		self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
-			for (const client of clients) {
-				if ("navigate" in client) {
-					client.navigate(url);
-					return client.focus();
-				}
-			}
-
-			return self.clients.openWindow ? self.clients.openWindow(url) : null;
-		}),
-	);
+	event.waitUntil(openNotificationUrl(event.notification?.data?.url || "/"));
 });

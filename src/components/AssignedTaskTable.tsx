@@ -53,7 +53,6 @@ export type AssignedTaskEntry = {
 	intendedAt?: string | null;
 	dueAt?: string | null;
 	isScheduled?: boolean;
-	canEditOwnTiming?: boolean;
 };
 
 type Props = {
@@ -193,7 +192,7 @@ export const AssignedTaskTable = ({
 											{t("Due {{when}}", { when: formatWhen(entry.dueAt) })}
 										</span>
 									) : null}
-									{showTimingDetails && (canSaveToQuickLog || entry.canEditOwnTiming) ? (
+									{showTimingDetails && (canSaveToQuickLog || (entry.assigneeId && !entry.assignedToOther)) ? (
 										<TaskTimingDetails
 											householdId={householdId}
 											id={entry.id}

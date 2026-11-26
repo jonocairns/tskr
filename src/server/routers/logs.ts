@@ -108,7 +108,7 @@ export const logsRouter = router({
 						icon: "/icon-192.png",
 						badge: "/icon-192.png",
 					},
-					{ householdId, excludeUserId: userId },
+					{ householdId, excludeUserId: userId, householdActivity: true },
 				);
 			} catch (error) {
 				console.error("[push] notify failed", error);

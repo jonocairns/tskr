@@ -5,13 +5,12 @@ import {
 	type TaskEligibilityConfig,
 } from "@/lib/assignedTasks";
 import { DURATION_KEYS, type DurationKey, getBucketPoints } from "@/lib/points";
-import { canEditOwnTaskTiming, getTaskUrgency } from "@/lib/taskTiming";
+import { getTaskUrgency } from "@/lib/taskTiming";
 
 type AssignedTaskRecord = TaskEligibilityConfig & {
 	id: string;
 	assignedAt: Date;
 	status: string;
-	assignedById?: string | null;
 	intendedAt?: Date | null;
 	dueAt?: Date | null;
 	occurrenceScheduleId?: string | null;
@@ -115,7 +114,6 @@ export const buildAssignedTaskEntries = ({
 					intendedAt: task.intendedAt?.toISOString() ?? null,
 					dueAt: task.dueAt?.toISOString() ?? null,
 					isScheduled: Boolean(task.occurrenceScheduleId),
-					canEditOwnTiming: canEditOwnTaskTiming({ ...task, assignedToId: task.assignedTo?.id }, userId),
 				},
 			] satisfies AssignedTaskEntry[];
 		});

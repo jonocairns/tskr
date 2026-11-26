@@ -1,0 +1,191 @@
+import "server-only";
+
+import type { ScheduledPushStatus } from "@prisma/client";
+import { defaultNotificationPreferences, isDuringQuietHours } from "@/lib/notificationPreferences";
+import type { prisma } from "@/lib/prisma";
+import { type PushPayload, type PushSender, pushDeviceSelect, sendSubscriptionPush } from "@/lib/push";
+
+type Database = Pick<typeof prisma, "$transaction" | "scheduledPushDelivery">;
+type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+type Slot = { householdId: string; membershipId: string; kind: string; scheduledAt: Date };
+export type ScheduledPushItem = { logicalKey: string; taskId: string; expiresAt: Date };
+
+const possiblySent = new Set<ScheduledPushStatus>(["SENDING", "SENT", "AMBIGUOUS"]);
+const retryDelayMs = 60_000;
+const abandonedAfterMs = 120_000;
+
+const mayHaveSent = (delivery: { status: ScheduledPushStatus; devices: { status: ScheduledPushStatus }[] }) =>
+	possiblySent.has(delivery.status) || delivery.devices.some(({ status }) => possiblySent.has(status));
+
+const getGroupStatus = (statuses: ScheduledPushStatus[]) => {
+	if (statuses.includes("RETRY")) return "RETRY";
+	if (statuses.includes("SENT")) return "SENT";
+	if (statuses.includes("AMBIGUOUS")) return "AMBIGUOUS";
+	return "FAILED";
+};
+
+export const finalizeAbandonedScheduledPushes = (db: Database, now: Date) =>
+	db.scheduledPushDelivery.updateMany({
+		where: { status: "SENDING", attemptedAt: { lte: new Date(now.getTime() - abandonedAfterMs) } },
+		data: { status: "AMBIGUOUS", retryAt: null },
+	});
+
+// Call in a lock-first write transaction with the caller's live actionable items for this slot.
+// A recap can provide its own kind, opt-in check, window, logical keys and payload.
+export const claimScheduledPush = async <Item extends ScheduledPushItem>(
+	tx: TransactionClient,
+	{
+		slot,
+		items,
+		now,
+		isEnabled,
+	}: {
+		slot: Slot;
+		items: Item[];
+		now: Date;
+		isEnabled: (preferences: typeof defaultNotificationPreferences) => boolean;
+	},
+) => {
+	const { membershipId, householdId, kind, scheduledAt } = slot;
+	const groupKey = { membershipId, kind, scheduledAt };
+	const existing = await tx.scheduledPushDelivery.findUnique({
+		where: { membershipId_kind_scheduledAt: groupKey },
+		include: { items: true, devices: true },
+	});
+	if (existing && (existing.status !== "RETRY" || (existing.retryAt && existing.retryAt > now))) return null;
+	if (scheduledAt > now) return null;
+
+	const member = await tx.householdMember.findFirst({
+		where: { id: membershipId, householdId, joinedAt: { lte: now } },
+		include: {
+			household: { select: { timeZone: true } },
+			notificationPreference: true,
+			user: { select: { id: true, language: true, pushSubscriptions: { select: pushDeviceSelect } } },
+		},
+	});
+	if (!member) return null;
+
+	const live = items.filter((item) => item.expiresAt > now);
+	const linked = existing ? new Set(existing.items.map((item) => item.logicalKey)) : null;
+	const candidates = linked ? live.filter((item) => linked.has(item.logicalKey)) : live;
+	if (!candidates.length) {
+		if (existing) {
+			await tx.scheduledPushDelivery.update({ where: { id: existing.id }, data: { status: "SKIPPED", retryAt: null } });
+		}
+		return null;
+	}
+
+	const previous = existing
+		? []
+		: await tx.scheduledPushItem.findMany({
+				where: { membershipId, kind, logicalKey: { in: candidates.map((item) => item.logicalKey) } },
+				select: { logicalKey: true, delivery: { select: { status: true, devices: { select: { status: true } } } } },
+			});
+	// A moved reminder can move to a new minute after definite non-delivery.
+	const sealed = new Set(previous.filter(({ delivery }) => mayHaveSent(delivery)).map((item) => item.logicalKey));
+	const selected = candidates.filter((item) => !sealed.has(item.logicalKey));
+	if (!selected.length) return null;
+
+	const preferences = member.notificationPreference ?? defaultNotificationPreferences;
+	const zone = member.household.timeZone;
+	const retryDevices =
+		existing && new Set(existing.devices.filter(({ status }) => status === "RETRY").map((row) => row.subscriptionId));
+	const devices = member.user.pushSubscriptions.filter((device) => !retryDevices || retryDevices.has(device.id));
+	const send =
+		devices.length > 0 &&
+		isEnabled(preferences) &&
+		!isDuringQuietHours(preferences, scheduledAt, zone) &&
+		!isDuringQuietHours(preferences, now, zone);
+
+	const state = { status: send ? ("SENDING" as const) : ("SKIPPED" as const), attemptedAt: now, retryAt: null };
+	const delivery = existing
+		? await tx.scheduledPushDelivery.update({ where: { id: existing.id }, data: state })
+		: await tx.scheduledPushDelivery.create({ data: { ...groupKey, ...state } });
+
+	if (!existing) {
+		for (const item of selected) {
+			const key = { membershipId, kind, logicalKey: item.logicalKey };
+			const link = { taskId: item.taskId, deliveryId: delivery.id };
+			await tx.scheduledPushItem.upsert({
+				where: { membershipId_kind_logicalKey: key },
+				create: { ...key, ...link },
+				update: link,
+			});
+		}
+	}
+	if (!send) return null;
+	if (existing) {
+		// Before the first possible delivery, keep the deep link in sync with the retried payload.
+		if (!mayHaveSent(existing) && selected.length < existing.items.length) {
+			await tx.scheduledPushItem.deleteMany({
+				where: { deliveryId: delivery.id, logicalKey: { notIn: selected.map((item) => item.logicalKey) } },
+			});
+		}
+		await tx.scheduledPushDevice.updateMany({
+			where: { deliveryId: delivery.id, status: "RETRY" },
+			data: { status: "SKIPPED" },
+		});
+		await tx.scheduledPushDevice.updateMany({
+			where: { deliveryId: delivery.id, subscriptionId: { in: devices.map((device) => device.id) } },
+			data: { status: "SENDING" },
+		});
+	} else {
+		await tx.scheduledPushDevice.createMany({
+			data: devices.map((device) => ({ deliveryId: delivery.id, subscriptionId: device.id, status: "SENDING" })),
+		});
+	}
+	return {
+		deliveryId: delivery.id,
+		userId: member.user.id,
+		language: member.user.language,
+		items: selected,
+		devices,
+		expiresAt: Math.min(...selected.map((item) => item.expiresAt.getTime())),
+	};
+};
+
+type Claim = NonNullable<Awaited<ReturnType<typeof claimScheduledPush>>>;
+
+export const sendClaimedScheduledPush = async (
+	db: Database,
+	claim: Claim,
+	payload: PushPayload,
+	clock: () => Date,
+	sender: PushSender = sendSubscriptionPush,
+) => {
+	const remainingMs = claim.expiresAt - clock().getTime();
+	const ttl = Math.floor(remainingMs / 1000);
+	const outcomes = await Promise.all(
+		claim.devices.map(async (device) => {
+			const outcome =
+				remainingMs <= 0 ? ("SKIPPED" as const) : await sender(device, payload, ttl).catch(() => "AMBIGUOUS" as const);
+			return { device, outcome };
+		}),
+	);
+	const now = clock();
+	const retryAt = new Date(now.getTime() + retryDelayMs);
+	await db.$transaction(async (tx) => {
+		// A process that finishes after the abandonment cutoff cannot reopen that attempt.
+		const { count } = await tx.scheduledPushDelivery.updateMany({
+			where: { id: claim.deliveryId, status: "SENDING" },
+			data: { attemptedAt: now },
+		});
+		if (!count) return;
+		for (const { device, outcome } of outcomes) {
+			if (outcome === "GONE") await tx.pushSubscription.deleteMany({ where: device });
+			const status =
+				outcome === "GONE" || (outcome === "RETRY" && retryAt.getTime() >= claim.expiresAt) ? "FAILED" : outcome;
+			await tx.scheduledPushDevice.update({
+				where: { deliveryId_subscriptionId: { deliveryId: claim.deliveryId, subscriptionId: device.id } },
+				data: { status },
+			});
+		}
+		const devices = await tx.scheduledPushDevice.findMany({ where: { deliveryId: claim.deliveryId } });
+		const status = getGroupStatus(devices.map((device) => device.status));
+		await tx.scheduledPushDelivery.update({
+			where: { id: claim.deliveryId },
+			data: { status, retryAt: status === "RETRY" ? retryAt : null },
+		});
+	});
+};
