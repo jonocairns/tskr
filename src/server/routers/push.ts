@@ -84,7 +84,7 @@ export const pushRouter = router({
 			const current = member.notificationPreference ?? defaultNotificationPreferences;
 			const scheduleChanged =
 				recap &&
-				(recap.frequency !== current.recapFrequency ||
+				((recap.frequency !== undefined && recap.frequency !== current.recapFrequency) ||
 					(recap.time !== undefined && recap.time !== current.recapTime) ||
 					(recap.day !== undefined && recap.day !== current.recapDay) ||
 					(recap.timeZone !== undefined && recap.timeZone !== current.recapTimeZone));

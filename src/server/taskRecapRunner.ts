@@ -15,10 +15,11 @@ import {
 import { buildRemindedTasksHref } from "@/lib/tasks/href";
 import { getStartOfWeekInTimeZone } from "@/lib/timeZones";
 import { lockAssignedTask } from "@/server/assignedTaskState";
-import { claimScheduledPush, sendClaimedScheduledPush } from "@/server/scheduledPush";
+import { claimScheduledPush, getScheduledPushClaimMode, sendClaimedScheduledPush } from "@/server/scheduledPush";
 
 type Database = Pick<typeof prisma, "$transaction" | "notificationPreference" | "scheduledPushDelivery">;
 type Translate = Awaited<ReturnType<typeof getServerT>>;
+type DueRecap = NonNullable<ReturnType<typeof getDueTaskRecap>>;
 
 const getRecapBody = (
 	items: { label: string; progress: number; cadenceTarget: number; cadenceIntervalMinutes: number }[],
@@ -40,7 +41,7 @@ const getRecapBody = (
 	return details.join("\n");
 };
 
-const claimRecap = (db: Database, membershipId: string, householdId: string, clock: () => Date) =>
+const claimRecap = (db: Database, membershipId: string, householdId: string, due: DueRecap, clock: () => Date) =>
 	db.$transaction(async (tx) => {
 		await lockAssignedTask(tx, "", householdId);
 		const now = clock();
@@ -53,7 +54,7 @@ const claimRecap = (db: Database, membershipId: string, householdId: string, clo
 		if (!settings) return null;
 		const { userId, household } = settings.membership;
 		const recap = getDueTaskRecap(settings, now, household.timeZone);
-		if (!recap) return null;
+		if (!recap || recap.periodKey !== due.periodKey || +recap.scheduledAt !== +due.scheduledAt) return null;
 
 		// Recaps only use untimed work, so no calendar occurrences need materializing.
 		const tasks = (await getHouseholdAssignedTasks(householdId, { now, db: tx })).filter(
@@ -66,6 +67,20 @@ const claimRecap = (db: Database, membershipId: string, householdId: string, clo
 		);
 		const weekly = recap.frequency === "WEEKLY";
 		if (weekly) entries.sort((a, b) => Number(b.progress > 0) - Number(a.progress > 0));
+		const completed =
+			weekly && entries.length
+				? await tx.pointLog.count({
+						where: {
+							householdId,
+							userId,
+							kind: { in: ["PRESET", "TIMED"] },
+							status: "APPROVED",
+							revertedAt: null,
+							createdAt: { gte: getStartOfWeekInTimeZone(now, household.timeZone), lte: now },
+						},
+					})
+				: 0;
+		const cadenceEnds = new Map(tasks.map((task) => [task.id, task.cadenceEndsAt?.getTime() ?? Infinity]));
 		const claim = await claimScheduledPush(tx, {
 			slot: {
 				householdId,
@@ -73,33 +88,24 @@ const claimRecap = (db: Database, membershipId: string, householdId: string, clo
 				kind: TASK_RECAP_KIND,
 				scheduledAt: recap.scheduledAt,
 				periodKey: recap.periodKey,
+				scheduleUpdatedAt: settings.recapScheduleUpdatedAt,
 			},
 			items: entries.map((entry) => ({
 				...entry,
 				taskId: entry.id,
 				logicalKey: getRecapTaskLogicalKey(recap.periodKey, entry, now, household.timeZone),
 				expiresAt: new Date(
-					Math.min(recap.expiresAt.getTime(), entry.nextResetAt ? Date.parse(entry.nextResetAt) : Infinity),
+					Math.min(
+						+recap.expiresAt,
+						entry.nextResetAt ? Date.parse(entry.nextResetAt) : Infinity,
+						cadenceEnds.get(entry.id) ?? Infinity,
+					),
 				),
 			})),
-			now,
+			now: clock(),
 			isEnabled: (preferences) => preferences.recapFrequency === recap.frequency,
 		});
-		if (!claim) return null;
-
-		const completed = weekly
-			? await tx.pointLog.count({
-					where: {
-						householdId,
-						userId,
-						kind: { in: ["PRESET", "TIMED"] },
-						status: "APPROVED",
-						revertedAt: null,
-						createdAt: { gte: getStartOfWeekInTimeZone(now, household.timeZone), lte: now },
-					},
-				})
-			: 0;
-		return { claim, weekly, completed };
+		return claim ? { claim, weekly, completed } : null;
 	});
 
 export const runTaskRecapTick = async ({
@@ -118,7 +124,11 @@ export const runTaskRecapTick = async ({
 	});
 	const candidates = await db.notificationPreference.findMany({
 		where: { recapFrequency: { not: "OFF" }, membership: { user: { pushSubscriptions: { some: {} } } } },
-		include: { membership: { select: { householdId: true, household: { select: { timeZone: true } } } } },
+		include: {
+			membership: {
+				select: { householdId: true, household: { select: { timeZone: true } }, user: { select: { language: true } } },
+			},
+		},
 	});
 	for (const candidate of candidates) {
 		const { membershipId, membership } = candidate;
@@ -126,14 +136,17 @@ export const runTaskRecapTick = async ({
 		if (!due) continue;
 		const receipt = await db.scheduledPushDelivery.findUnique({
 			where: { membershipId_kind_periodKey: { membershipId, kind: TASK_RECAP_KIND, periodKey: due.periodKey } },
-			select: { status: true, retryAt: true },
+			select: { status: true, scheduledAt: true, retryAt: true, devices: { select: { status: true } } },
 		});
-		if (receipt && (receipt.status !== "RETRY" || (receipt.retryAt && receipt.retryAt > now))) continue;
+		if (!getScheduledPushClaimMode(receipt, { ...due, scheduleUpdatedAt: candidate.recapScheduleUpdatedAt }, now)) {
+			continue;
+		}
 
-		const result = await claimRecap(db, membershipId, membership.householdId, clock);
+		// Finish translation loading before the final locked authorization and eligibility checks.
+		const t = await getServerT(membership.user.language);
+		const result = await claimRecap(db, membershipId, membership.householdId, due, clock);
 		if (!result) continue;
 		const { claim, weekly, completed } = result;
-		const t = await getServerT(claim.language);
 		await sendClaimedScheduledPush(
 			db,
 			claim,

@@ -32,6 +32,10 @@ test("personal recap settings start Off and save the weekly day, time, zone and 
 	await frequency.selectOption("WEEKLY");
 	await expect(zone.locator("option:checked")).toHaveText("Household time (Pacific/Auckland)");
 	await day.selectOption({ label: "Friday" });
+	await frequency.selectOption("DAILY");
+	await expect(day).toHaveCount(0);
+	await frequency.selectOption("WEEKLY");
+	await expect(day).toHaveValue("5");
 	await time.fill("18:45");
 	await zone.selectOption("UTC");
 	await followOpen.check();
@@ -53,4 +57,41 @@ test("personal recap settings start Off and save the weekly day, time, zone and 
 	await frequency.selectOption("OFF");
 	await save.click();
 	await expect.poll(readPreference).toMatchObject({ recapFrequency: "OFF" });
+});
+
+test("saving Follow Open in an older settings tab preserves the other tab's saved time zone", async ({
+	page,
+	context,
+}) => {
+	const { householdId, userIds } = await createHousehold([
+		{ user: "approver", role: "APPROVER" },
+		{ user: "member", role: "DOER" },
+	]);
+	const db = getPrisma();
+	const { id: membershipId } = await db.householdMember.findUniqueOrThrow({
+		where: { householdId_userId: { householdId, userId: userIds.member } },
+	});
+	await db.notificationPreference.create({ data: { membershipId, recapFrequency: "DAILY", recapTimeZone: "UTC" } });
+	const readPreference = () => db.notificationPreference.findUniqueOrThrow({ where: { membershipId } });
+	const url = `/${householdId}/settings`;
+	const zoneField = (tab: typeof page) => tab.getByLabel("Recap time zone");
+	const save = (tab: typeof page) => tab.getByRole("button", { name: "Save recap preferences" });
+	const other = await context.newPage();
+	await page.goto(url);
+	await expect(zoneField(page)).toHaveValue("UTC");
+	await page.getByLabel("Follow Open tasks").check();
+	await other.goto(url);
+	await expect(zoneField(other)).toHaveValue("UTC");
+	await zoneField(other).selectOption("America/New_York");
+	await save(other).click();
+	await expect(save(other)).toBeDisabled();
+	await expect.poll(readPreference).toMatchObject({ recapTimeZone: "America/New_York", recapFollowOpen: false });
+	const { recapScheduleUpdatedAt } = await readPreference();
+	await expect(zoneField(page)).toHaveValue("UTC");
+	await save(page).click();
+	await expect(zoneField(page)).toHaveValue("America/New_York");
+	await expect(page.getByLabel("Follow Open tasks")).toBeChecked();
+	await expect
+		.poll(readPreference)
+		.toMatchObject({ recapTimeZone: "America/New_York", recapFollowOpen: true, recapScheduleUpdatedAt });
 });

@@ -4,6 +4,7 @@ import path from "node:path";
 import type { AssignedTask, Prisma } from "@prisma/client";
 import { register } from "@/instrumentation";
 import { getDashboardData } from "@/lib/dashboard/queries";
+import { getServerT } from "@/lib/i18nServer";
 import { prisma } from "@/lib/prisma";
 import { broadcastPush, isPushConfigured, type PushSender, sendSubscriptionPush } from "@/lib/push";
 import { TASK_RECAP_KIND } from "@/lib/taskRecaps";
@@ -49,10 +50,11 @@ jest.mock("@/server/trpc", () => {
 	};
 });
 jest.mock("@/lib/i18nServer", () => ({
-	getServerT:
+	getServerT: jest.fn(
 		async () =>
-		(key: string, params: Record<string, unknown> = {}) =>
-			key.replace(/\{\{(\w+)\}\}/g, (_, name) => String(params[name])),
+			(key: string, params: Record<string, unknown> = {}) =>
+				key.replace(/\{\{(\w+)\}\}/g, (_, name) => String(params[name])),
+	),
 }));
 jest.mock("@/lib/push", () => ({
 	...jest.requireActual<typeof import("@/lib/push")>("@/lib/push"),
@@ -1909,6 +1911,142 @@ test("recaps default off, follow the next saved time, and never backfill a newly
 		await tick();
 		expect(sender).toHaveBeenCalledTimes(2);
 		expect(sender.mock.calls[1][1].title).toBe("Weekly task recap");
+	});
+});
+
+test.each([
+	["SKIPPED", "21:00", "08:00"],
+	["FAILED", "21:00", "08:00"],
+	["RETRY", "20:15", "07:15"],
+] as const)(
+	"after a %s slot at 20:00 a recap explicitly moved to %s can use the same period",
+	async (firstStatus, time, dueUtc) => {
+		await withTaskClock("2026-11-24T06:00:00Z", async () => {
+			await reminderSetup();
+			await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY" } });
+			const oldTask = firstStatus === "SKIPPED" ? null : await makeTask();
+			const sender = fakePush();
+			if (firstStatus !== "SKIPPED") sender.mockResolvedValueOnce(firstStatus);
+			jest.setSystemTime(new Date(reminderDue));
+			await runTaskRecapTick({ sender });
+			const original = await prisma.scheduledPushDelivery.findFirstOrThrow({ where: { kind: TASK_RECAP_KIND } });
+			expect(original.status).toBe(firstStatus);
+			const attempted = firstStatus === "SKIPPED" ? 0 : 1;
+			expect(sender).toHaveBeenCalledTimes(attempted);
+
+			await notifications.updatePreferences({ householdId, recap: { time } });
+			jest.setSystemTime(new Date("2026-11-24T07:01:00Z"));
+			await runTaskRecapTick({ sender });
+			expect(sender).toHaveBeenCalledTimes(attempted);
+			if (oldTask) await makeLog(oldTask);
+			const task = await makeTask();
+
+			jest.setSystemTime(new Date(`2026-11-24T${dueUtc}:00Z`));
+			await runTaskRecapTick({ sender });
+			await runTaskRecapTick({ sender });
+			expect(sender).toHaveBeenCalledTimes(attempted + 1);
+			expect(
+				await prisma.scheduledPushDelivery.findMany({ where: { kind: TASK_RECAP_KIND }, include: { items: true } }),
+			).toMatchObject([
+				{ periodKey: original.periodKey, scheduledAt: new Date(), status: "SENT", items: [{ taskId: task.id }] },
+			]);
+		});
+	},
+);
+
+test.each(["SENT", "AMBIGUOUS"] as const)(
+	"a %s device seals the period even when another device can retry",
+	async (outcome) => {
+		await withTaskClock("2026-11-24T06:00:00Z", async () => {
+			await reminderSetup();
+			await prisma.pushSubscription.create({
+				data: { id: "other", endpoint: "https://push.invalid/other", userId: "doer", p256dh: "fake", auth: "fake" },
+			});
+			await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY" } });
+			await makeTask();
+			const sender = fakePush("RETRY").mockResolvedValueOnce(outcome);
+			jest.setSystemTime(new Date(reminderDue));
+			await runTaskRecapTick({ sender });
+			expect(await prisma.scheduledPushDelivery.findFirstOrThrow({ where: { kind: TASK_RECAP_KIND } })).toMatchObject({
+				status: "RETRY",
+			});
+			await notifications.updatePreferences({ householdId, recap: { time: "21:00" } });
+			jest.setSystemTime(new Date("2026-11-24T07:01:00Z"));
+			await runTaskRecapTick({ sender });
+			jest.setSystemTime(new Date("2026-11-24T08:00:00Z"));
+			await runTaskRecapTick({ sender });
+			expect(sender).toHaveBeenCalledTimes(2);
+			expect(await prisma.scheduledPushDelivery.findFirstOrThrow({ where: { kind: TASK_RECAP_KIND } })).toMatchObject({
+				scheduledAt: new Date(reminderDue),
+			});
+		});
+	},
+);
+
+test.each(["opt out", "leave", "stop following Open", "complete", "enter quiet hours", "expire"])(
+	"a recap does not disclose a task when the recipient can %s while translation loads",
+	async (change) => {
+		await withTaskClock("2026-11-24T06:00:00Z", async () => {
+			const member = await reminderSetup();
+			const task = await makeTask({ assignedToId: null });
+			await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY", followOpen: true } });
+			const sender = fakePush();
+			const translate = await getServerT();
+			const whileLoading = jest.fn(async () => {
+				switch (change) {
+					case "opt out":
+						await notifications.updatePreferences({ householdId, recap: { frequency: "OFF" } });
+						break;
+					case "leave":
+						await prisma.householdMember.delete({ where: { id: member.id } });
+						break;
+					case "stop following Open":
+						await notifications.updatePreferences({ householdId, recap: { followOpen: false } });
+						break;
+					case "complete":
+						await makeLog(task, { status: "PENDING" });
+						break;
+					case "enter quiet hours":
+						await notifications.updatePreferences({ householdId, quietHours: { from: "20:00", until: "08:00" } });
+						break;
+					case "expire":
+						jest.setSystemTime(new Date("2026-11-24T07:30:00Z"));
+						break;
+				}
+				return translate;
+			});
+			jest.mocked(getServerT).mockImplementationOnce(whileLoading);
+			jest.setSystemTime(new Date(reminderDue));
+			await runTaskRecapTick({ sender });
+			expect(whileLoading).toHaveBeenCalledTimes(1);
+			expect(sender).not.toHaveBeenCalled();
+		});
+	},
+);
+
+test("a recap resolved across midnight sends once for the intended date", async () => {
+	await withTaskClock("2027-03-28T00:55:00Z", async () => {
+		const member = await reminderSetup();
+		await makeTask({ isRecurring: false });
+		await prisma.notificationPreference.update({
+			where: { membershipId: member.id },
+			data: { recapFrequency: "DAILY", recapTime: "23:45", recapTimeZone: "America/Godthab" },
+		});
+		const sender = fakePush();
+		const tick = async (date: string) => {
+			jest.setSystemTime(new Date(date));
+			await runTaskRecapTick({ sender });
+		};
+		await tick("2027-03-28T00:59:59Z");
+		expect(sender).not.toHaveBeenCalled();
+		await tick("2027-03-28T01:10:00Z");
+		await tick("2027-03-28T01:11:00Z");
+		await tick("2027-03-28T12:00:00Z");
+		expect(sender).toHaveBeenCalledTimes(1);
+		expect(sender.mock.calls[0][2]).toBe(1200);
+		expect(await prisma.scheduledPushDelivery.findMany({ where: { kind: TASK_RECAP_KIND } })).toMatchObject([
+			{ periodKey: "DAILY:2027-03-27", status: "SENT" },
+		]);
 	});
 });
 

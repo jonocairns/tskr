@@ -41,3 +41,22 @@ test("weekly keys use Monday in the chosen zone, and daily windows stop at local
 	});
 	expect(getDueTaskRecap(lateDay, new Date("2026-11-29T11:00:00Z"), "Pacific/Auckland")).toBeNull();
 });
+
+test.each([
+	["DAILY", "DAILY:2027-03-27"],
+	["WEEKLY", "WEEKLY:2027-03-22"],
+] as const)("a Godthab midnight gap preserves the intended %s period", (recapFrequency, periodKey) => {
+	const settings = { ...daily, recapFrequency, recapDay: 6, recapTime: "23:45", recapTimeZone: "America/Godthab" };
+	const at = (date: string) => getDueTaskRecap(settings, new Date(date), "UTC");
+	const scheduledAt = new Date("2027-03-28T01:00:00Z");
+	const expiresAt = new Date("2027-03-28T01:30:00Z");
+	expect(at("2027-03-28T00:59:59Z")).toBeNull();
+	expect(at("2027-03-28T01:00:00Z")).toMatchObject({ periodKey, scheduledAt, expiresAt });
+	expect(at("2027-03-28T01:29:59Z")).toMatchObject({ periodKey });
+	expect(at("2027-03-28T01:30:00Z")).toBeNull();
+	expect(at("2027-03-28T12:00:00Z")).toBeNull();
+
+	const nextDay = at("2027-03-29T00:45:00Z");
+	if (recapFrequency === "DAILY") expect(nextDay).toMatchObject({ periodKey: "DAILY:2027-03-28" });
+	else expect(nextDay).toBeNull();
+});

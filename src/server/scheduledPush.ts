@@ -8,15 +8,43 @@ import { type PushPayload, type PushSender, pushDeviceSelect, sendSubscriptionPu
 type Database = Pick<typeof prisma, "$transaction" | "scheduledPushDelivery">;
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
-type Slot = { householdId: string; membershipId: string; kind: string; scheduledAt: Date; periodKey?: string };
+type Slot = {
+	householdId: string;
+	membershipId: string;
+	kind: string;
+	scheduledAt: Date;
+	periodKey?: string;
+	scheduleUpdatedAt?: Date | null;
+};
 export type ScheduledPushItem = { logicalKey: string; taskId: string; expiresAt: Date };
 
 const possiblySent = new Set<ScheduledPushStatus>(["SENDING", "SENT", "AMBIGUOUS"]);
 const retryDelayMs = 60_000;
 const abandonedAfterMs = 120_000;
 
-const mayHaveSent = (delivery: { status: ScheduledPushStatus; devices: { status: ScheduledPushStatus }[] }) =>
+type DeliveryOutcome = { status: ScheduledPushStatus; devices: { status: ScheduledPushStatus }[] };
+
+const mayHaveSent = (delivery: DeliveryOutcome) =>
 	possiblySent.has(delivery.status) || delivery.devices.some(({ status }) => possiblySent.has(status));
+
+export const getScheduledPushClaimMode = (
+	existing: (DeliveryOutcome & { scheduledAt: Date; retryAt: Date | null }) | null,
+	slot: Pick<Slot, "scheduledAt" | "periodKey" | "scheduleUpdatedAt">,
+	now: Date,
+) => {
+	if (slot.scheduledAt > now) return null;
+	if (!existing) return "new";
+	if (+existing.scheduledAt === +slot.scheduledAt) {
+		return existing.status === "RETRY" && (!existing.retryAt || existing.retryAt <= now) ? "retry" : null;
+	}
+	// A period receipt can move after an explicit edit if every previous outcome was definite non-delivery.
+	return slot.periodKey &&
+		slot.scheduleUpdatedAt &&
+		slot.scheduleUpdatedAt >= existing.scheduledAt &&
+		!mayHaveSent(existing)
+		? "reschedule"
+		: null;
+};
 
 const getGroupStatus = (statuses: ScheduledPushStatus[]) => {
 	if (statuses.includes("RETRY")) return "RETRY";
@@ -55,8 +83,9 @@ export const claimScheduledPush = async <Item extends ScheduledPushItem>(
 			: { membershipId_kind_scheduledAt: groupKey },
 		include: { items: true, devices: true },
 	});
-	if (existing && (existing.status !== "RETRY" || (existing.retryAt && existing.retryAt > now))) return null;
-	if (scheduledAt > now) return null;
+	const mode = getScheduledPushClaimMode(existing, slot, now);
+	if (!mode) return null;
+	const retry = mode === "retry" ? existing : null;
 	// A time-zone or frequency edit can resolve another calendar period to the same instant.
 	if (periodKey && +scheduledAt !== existing?.scheduledAt.getTime()) {
 		const sameInstant = await tx.scheduledPushDelivery.findUnique({
@@ -77,11 +106,18 @@ export const claimScheduledPush = async <Item extends ScheduledPushItem>(
 	if (!member) return null;
 
 	const live = items.filter((item) => item.expiresAt > now);
-	const linked = existing ? new Set(existing.items.map((item) => item.logicalKey)) : null;
+	const linked = retry ? new Set(retry.items.map((item) => item.logicalKey)) : null;
 	const candidates = linked ? live.filter((item) => linked.has(item.logicalKey)) : live;
+	if (existing && mode === "reschedule") {
+		await tx.scheduledPushItem.deleteMany({ where: { deliveryId: existing.id } });
+		await tx.scheduledPushDevice.deleteMany({ where: { deliveryId: existing.id } });
+	}
 	if (!candidates.length) {
 		if (existing) {
-			await tx.scheduledPushDelivery.update({ where: { id: existing.id }, data: { status: "SKIPPED", retryAt: null } });
+			await tx.scheduledPushDelivery.update({
+				where: { id: existing.id },
+				data: { scheduledAt, status: "SKIPPED", retryAt: null, attemptedAt: now },
+			});
 		} else if (periodKey) {
 			await tx.scheduledPushDelivery.create({
 				data: { ...groupKey, periodKey, status: "SKIPPED", attemptedAt: now },
@@ -104,7 +140,7 @@ export const claimScheduledPush = async <Item extends ScheduledPushItem>(
 	const preferences = member.notificationPreference ?? defaultNotificationPreferences;
 	const zone = member.household.timeZone;
 	const retryDevices =
-		existing && new Set(existing.devices.filter(({ status }) => status === "RETRY").map((row) => row.subscriptionId));
+		retry && new Set(retry.devices.filter(({ status }) => status === "RETRY").map((row) => row.subscriptionId));
 	const devices = member.user.pushSubscriptions.filter((device) => !retryDevices || retryDevices.has(device.id));
 	const send =
 		devices.length > 0 &&
@@ -117,7 +153,7 @@ export const claimScheduledPush = async <Item extends ScheduledPushItem>(
 		? await tx.scheduledPushDelivery.update({ where: { id: existing.id }, data: { ...state, scheduledAt } })
 		: await tx.scheduledPushDelivery.create({ data: { ...groupKey, periodKey, ...state } });
 
-	if (!existing) {
+	if (!retry) {
 		for (const item of selected) {
 			const key = { membershipId, kind, logicalKey: item.logicalKey };
 			const link = { taskId: item.taskId, deliveryId: delivery.id };
@@ -129,9 +165,9 @@ export const claimScheduledPush = async <Item extends ScheduledPushItem>(
 		}
 	}
 	if (!send) return null;
-	if (existing) {
+	if (retry) {
 		// Before the first possible delivery, keep the deep link in sync with the retried payload.
-		if (!mayHaveSent(existing) && selected.length < existing.items.length) {
+		if (!mayHaveSent(retry) && selected.length < retry.items.length) {
 			await tx.scheduledPushItem.deleteMany({
 				where: { deliveryId: delivery.id, logicalKey: { notIn: selected.map((item) => item.logicalKey) } },
 			});
