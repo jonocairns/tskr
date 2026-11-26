@@ -21,6 +21,7 @@ import {
 	hasAssignedTaskCapacity,
 	lockAssignedTask,
 } from "@/server/assignedTaskState";
+import { reconcileCompletionRepeat } from "@/server/completionRepeats";
 import {
 	findTaskCompletionCandidates,
 	getCompletionTime,
@@ -135,7 +136,8 @@ const getQuickLogMatches = async (
 };
 
 const needsMatchChoice = (matches: Awaited<ReturnType<typeof getQuickLogMatches>>) =>
-	matches.length > 1 && matches.some((task) => task.occurrenceScheduleId);
+	matches.length > 1 &&
+	matches.some((task) => task.occurrenceScheduleId || task.repeatAfterCompletion || task.completionRepeatFromId);
 
 export const logsRouter = router({
 	getHistory: householdProcedure(historyQuerySchema).query(async ({ ctx, input }) => {
@@ -509,6 +511,7 @@ export const logsRouter = router({
 					if (status !== task.status) {
 						await tx.assignedTask.update({ where: { id: task.id }, data: { status } });
 					}
+					await reconcileCompletionRepeat(tx, task);
 				}
 			}
 			return { ok: true };

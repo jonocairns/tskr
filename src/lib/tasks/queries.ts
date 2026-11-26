@@ -158,6 +158,8 @@ export const getTasksManageData = async ({
 		presetLabel: task.preset.label,
 		isScheduled: Boolean(task.schedule),
 		isRotating: Boolean(task.schedule?.versions?.[0] && readTaskRotation(task.schedule.versions[0])),
+		repeatAfterCompletion: task.repeatAfterCompletion,
+		isCompletionOccurrence: Boolean(task.completionRepeatFromId),
 		legacyCadenceEnded: Boolean(task.cadenceEndsAt && task.cadenceEndsAt <= now),
 		assigneeId: task.assignedTo?.id ?? null,
 		assigneeName: task.assignedTo?.name ?? null,

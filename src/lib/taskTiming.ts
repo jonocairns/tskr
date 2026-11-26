@@ -24,6 +24,7 @@ export type TaskTimingInput = z.infer<typeof taskTimingSchema>;
 
 export const TASK_SCHEDULE_INTERVALS = [1440, 10080, 20160, 43200, 129600, 525600] as const;
 export const taskScheduleIntervalSchema = z.literal(TASK_SCHEDULE_INTERVALS);
+export type TaskScheduleInterval = z.infer<typeof taskScheduleIntervalSchema>;
 
 export const toTaskLocal = (date: Date, timeZone: string) =>
 	Temporal.Instant.fromEpochMilliseconds(date.getTime())
@@ -79,12 +80,16 @@ export const canEditOwnTaskTiming = (
 		assignedToId?: string | null;
 		isRecurring: boolean;
 		occurrenceScheduleId?: string | null;
+		repeatAfterCompletion?: boolean;
+		completionRepeatFromId?: string | null;
 		schedule?: object | null;
 	},
 	userId: string,
 ) =>
 	!task.isRecurring &&
 	!task.occurrenceScheduleId &&
+	!task.repeatAfterCompletion &&
+	!task.completionRepeatFromId &&
 	!task.schedule &&
 	task.assignedToId === userId &&
 	task.assignedById === userId;

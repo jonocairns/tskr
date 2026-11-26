@@ -14,7 +14,7 @@ import { formatCadenceInterval } from "@/lib/assignedTasksCadence";
 import type { DateFormat, TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import { reminderInputSchema } from "@/lib/taskReminders";
-import { TASK_SCHEDULE_INTERVALS, type TaskTimingInput } from "@/lib/taskTiming";
+import { TASK_SCHEDULE_INTERVALS, type TaskScheduleInterval, type TaskTimingInput } from "@/lib/taskTiming";
 import { trpc } from "@/lib/trpc/react";
 import type { AppRouter } from "@/server/routers/_app";
 
@@ -28,6 +28,81 @@ type Formats = { dateFormat: DateFormat; timeFormat: TimeFormat };
 type Props = Formats & { householdId: string; id: string; label: string };
 
 const emptyTiming = { show: null, at: null, by: null, expires: null } satisfies TaskTimingInput;
+
+const CompletionRepeatForm = ({
+	householdId,
+	id,
+	settings,
+	onSaved,
+}: Pick<Props, "householdId" | "id"> & { settings: Details["completionRepeat"]; onSaved: () => void }) => {
+	const { t } = useTranslation();
+	const [repeat, setRepeat] = useState(settings.interval !== null);
+	const [interval, setInterval] = useState<TaskScheduleInterval>(
+		TASK_SCHEDULE_INTERVALS.find((value) => value === settings.interval) ?? 10080,
+	);
+	const nextInterval = repeat ? interval : null;
+	const save = trpc.assignedTasks.saveCompletionRepeat.useMutation({ onSuccess: onSaved });
+	if (!settings.canConfigure) {
+		return settings.interval !== null ? (
+			<p className="text-sm">
+				{t("After completion · {{interval}}", { interval: formatCadenceInterval(settings.interval, t) })}
+			</p>
+		) : null;
+	}
+	return (
+		<form
+			className="space-y-2"
+			onSubmit={(event) => {
+				event.preventDefault();
+				if (!save.isPending && nextInterval !== settings.interval)
+					save.mutate({ householdId, id, interval: nextInterval });
+			}}
+		>
+			<fieldset className="grid gap-2" disabled={save.isPending}>
+				<label className="grid gap-1 text-sm">
+					{t("Repeat")}
+					<select
+						className="h-9 rounded-md border border-input bg-background px-2"
+						value={repeat ? "after" : "none"}
+						onChange={(event) => setRepeat(event.target.value === "after")}
+					>
+						<option value="none">{t("Does not repeat")}</option>
+						<option value="after">{t("After completion")}</option>
+					</select>
+				</label>
+				{repeat ? (
+					<label className="grid gap-1 text-sm">
+						{t("Repeat interval")}
+						<select
+							className="h-9 rounded-md border border-input bg-background px-2"
+							value={interval}
+							onChange={(event) => {
+								const selected = TASK_SCHEDULE_INTERVALS.find((value) => value === Number(event.target.value));
+								if (selected) setInterval(selected);
+							}}
+						>
+							{TASK_SCHEDULE_INTERVALS.map((value) => (
+								<option key={value} value={value}>
+									{formatCadenceInterval(value, t)}
+								</option>
+							))}
+						</select>
+					</label>
+				) : null}
+			</fieldset>
+			{nextInterval !== settings.interval ? (
+				<Button type="submit" size="sm" disabled={save.isPending}>
+					{t("Save repeat")}
+				</Button>
+			) : null}
+			{save.error ? (
+				<p className="text-sm text-destructive" role="alert">
+					{save.error.message}
+				</p>
+			) : null}
+		</form>
+	);
+};
 
 const TimingPreview = ({
 	timing,
@@ -219,8 +294,8 @@ const TimingForm = ({
 						</select>
 					</label>
 				) : null}
-				{!flexible && canEditTiming ? (
-					<>
+				{!flexible && (canEditTiming || canReassign) ? (
+					<fieldset className="grid gap-2" disabled={!canEditTiming}>
 						<label htmlFor={`${fieldId}-at`} className="grid gap-1 text-sm">
 							{t("At")}
 							<Input id={`${fieldId}-at`} name="at" type="datetime-local" defaultValue={local.at ?? ""} />
@@ -242,7 +317,7 @@ const TimingForm = ({
 								defaultValue={local.expires ?? ""}
 							/>
 						</label>
-					</>
+					</fieldset>
 				) : null}
 				{canEditReminder ? (
 					<TaskReminderFields
@@ -285,12 +360,16 @@ const TimingForm = ({
 				) : null}
 			</div>
 			{!canEditTiming && !flexible ? (
-				<p className="text-sm text-muted-foreground">{t("Timing is locked after a completion is recorded.")}</p>
+				<p className="text-sm text-muted-foreground">
+					{details.completionRepeat.isGenerated
+						? t("This date follows the previous completion.")
+						: t("Timing is locked after a completion is recorded.")}
+				</p>
 			) : null}
 			{canEditTiming || canReassign || canEditReminder ? (
 				<div className="flex flex-wrap gap-2">
 					<Button type="submit" value="save" size="sm" disabled={!canSubmit}>
-						{rotationChanged || reassigned
+						{rotationChanged || reassigned || (canReassign && !canEditTiming)
 							? t("Save changes")
 							: flexible || !canEditTiming
 								? t("Save reminder")
@@ -364,6 +443,7 @@ const TimingEditor = (props: Props & { details: Details; onSaved: () => void }) 
 				</fieldset>
 			) : null}
 			<TimingForm key={scope} {...props} scope={scope} />
+			{scope === "occurrence" ? <CompletionRepeatForm {...props} settings={details.completionRepeat} /> : null}
 		</>
 	);
 };

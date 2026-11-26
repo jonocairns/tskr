@@ -7,10 +7,10 @@ import { DURATION_KEYS, type DurationKey, getBucketPoints } from "@/lib/points";
 import type { prisma } from "@/lib/prisma";
 import { broadcastPush, isPushConfigured } from "@/lib/push";
 import { getAssignedTaskStatus } from "@/server/assignedTaskState";
+import { reconcileCompletionRepeat } from "@/server/completionRepeats";
 
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type CompletionPreset = Pick<PresetTask, "id" | "label" | "bucket" | "approvalOverride">;
-type CompletionTask = Pick<AssignedTask, "id" | "isRecurring" | "cadenceTarget">;
 
 export const getCompletionTime = (performedAt?: Date) => {
 	const submittedAt = new Date();
@@ -27,15 +27,18 @@ export const findTaskCompletionCandidates = (
 		presetId,
 		at,
 		occurrenceScheduleId,
+		taskIds,
 	}: {
 		householdId: string;
 		presetId: string;
 		at: Date;
 		occurrenceScheduleId?: string;
+		taskIds?: string[];
 	},
 ) =>
 	tx.assignedTask.findMany({
 		where: {
+			id: taskIds ? { in: taskIds } : undefined,
 			householdId,
 			presetId,
 			occurrenceScheduleId,
@@ -70,7 +73,7 @@ export const writePresetCompletion = async (
 		householdId: string;
 		userId: string;
 		preset: CompletionPreset;
-		task: CompletionTask | null;
+		task: AssignedTask | null;
 		submittedAt: Date;
 		performedAt?: Date;
 		description?: string;
@@ -106,6 +109,7 @@ export const writePresetCompletion = async (
 			data: { status: await getAssignedTaskStatus(tx, task, householdId) },
 		});
 	}
+	if (task) await reconcileCompletionRepeat(tx, task);
 	return entry;
 };
 

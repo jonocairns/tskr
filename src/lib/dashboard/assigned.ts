@@ -16,6 +16,8 @@ type AssignedTaskRecord = TaskEligibilityConfig & {
 	intendedAt?: Date | null;
 	dueAt?: Date | null;
 	occurrenceScheduleId?: string | null;
+	repeatAfterCompletion?: boolean;
+	completionRepeatFromId?: string | null;
 	schedule?: { id: string } | null;
 	assignedTo: { id: string; name: string | null; email: string | null } | null;
 	preset: { id: string; label: string; bucket: string; showInQuickLog?: boolean; createdById?: string } | null;

@@ -54,6 +54,8 @@ type AssignedTaskRow = {
 	isRecurring: boolean;
 	isScheduled?: boolean;
 	isRotating?: boolean;
+	repeatAfterCompletion?: boolean;
+	isCompletionOccurrence?: boolean;
 	legacyCadenceEnded?: boolean;
 	assignedAt: string;
 	progress: { completed: number; target: number; isRecurring: boolean };
@@ -78,6 +80,9 @@ const pickDraftFields = (task: AssignedTaskRow): DraftFields => ({
 	cadenceIntervalMinutes: task.cadenceIntervalMinutes,
 	cadenceTarget: task.cadenceTarget,
 });
+
+const hasTimingManagedRepeat = (task: AssignedTaskRow) =>
+	task.isScheduled || task.repeatAfterCompletion || task.isCompletionOccurrence;
 
 // Desktop and mobile layouts both render; only one is displayed at a time.
 const findVisible = (selector: string) =>
@@ -162,7 +167,7 @@ export const AssignedTasksManager = ({
 	const savedById = useMemo(() => new Map(savedTasks.map((task) => [task.id, task])), [savedTasks]);
 	const isCadenceDirty = (task: AssignedTaskRow) => {
 		const saved = savedById.get(task.id);
-		if (!saved || task.isScheduled) {
+		if (!saved || hasTimingManagedRepeat(task)) {
 			return false;
 		}
 		if (saved.isRecurring !== task.isRecurring) {
@@ -449,7 +454,7 @@ export const AssignedTasksManager = ({
 		updateMutation.mutate({
 			householdId,
 			id: taskId,
-			...(task.isScheduled ? {} : { cadenceTarget, cadenceIntervalMinutes, isRecurring: task.isRecurring }),
+			...(hasTimingManagedRepeat(task) ? {} : { cadenceTarget, cadenceIntervalMinutes, isRecurring: task.isRecurring }),
 			assigneeId: task.assigneeId,
 		});
 	};
@@ -543,6 +548,14 @@ export const AssignedTasksManager = ({
 	const renderRepeats = (task: AssignedTaskRow, id?: string) =>
 		task.isScheduled ? (
 			<span className="text-sm">{t("Calendar schedule")}</span>
+		) : task.repeatAfterCompletion || task.isCompletionOccurrence ? (
+			<span className="text-sm">
+				{task.repeatAfterCompletion
+					? t("After completion · {{interval}}", {
+							interval: formatCadenceOption(String(task.cadenceIntervalMinutes), t),
+						})
+					: t("Does not repeat")}
+			</span>
 		) : (
 			<Select
 				value={task.isRecurring ? String(task.cadenceIntervalMinutes) : CADENCE_NONE_VALUE}

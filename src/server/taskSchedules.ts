@@ -26,6 +26,7 @@ import {
 	toTaskLocal,
 } from "@/lib/taskTiming";
 import { lockAssignedTask } from "@/server/assignedTaskState";
+import { canConfigureCompletionRepeat, completionRepeatConfigInclude } from "@/server/completionRepeats";
 import {
 	getReminderInput,
 	getReminderPreview,
@@ -284,8 +285,8 @@ const buildTemplate = (timing: TaskTimingInput, interval: number, position: numb
 };
 
 const occurrenceHistoryInclude = {
+	...completionRepeatConfigInclude,
 	_count: { select: { logs: true } },
-	logs: { where: qualifyingOccurrenceLogWhere, select: { id: true }, take: 1 },
 } as const;
 
 const timingDetailsInclude = {
@@ -294,6 +295,7 @@ const timingDetailsInclude = {
 	...occurrenceHistoryInclude,
 	schedule: { include: scheduleInclude },
 	occurrenceSchedule: { include: scheduleInclude },
+	completionRepeatNext: true,
 } as const;
 
 type Actor = { userId: string; canManage: boolean };
@@ -305,7 +307,13 @@ const getTimingContext = async (
 	actor: Actor,
 ) => {
 	const task = await db.assignedTask.findFirst({
-		where: { id, householdId, archivedAt: null, preset: { archivedAt: null } },
+		where: {
+			id,
+			householdId,
+			archivedAt: null,
+			status: { not: "WAITING_FOR_COMPLETION" },
+			preset: { archivedAt: null },
+		},
 		include: timingDetailsInclude,
 	});
 	if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
@@ -573,6 +581,11 @@ export const readTaskTimingDetails = async ({
 		occurrence?.schedulePosition == null
 			? timeZone
 			: ((schedule && getVersion(schedule.versions, occurrence.schedulePosition)?.timeZone) ?? timeZone);
+	const successor = task.completionRepeatNext;
+	const completionFollowing =
+		successor?.status === "ACTIVE" && !successor.archivedAt
+			? { ...getOccurrenceTiming(successor), timeZone, reminder: null }
+			: null;
 	return {
 		timeZone,
 		members: members.map(({ id, userId, user }) => ({ id, userId, user })),
@@ -581,9 +594,14 @@ export const readTaskTimingDetails = async ({
 		seriesReminder: getReminderInput(seriesReminder, timeZone, false),
 		cadenceIntervalMinutes: task.cadenceIntervalMinutes,
 		isScheduled: Boolean(schedule),
-		canCreateSeries: actor.canManage && !schedule,
 		assignmentMembers: actor.canManage ? members.map(({ id, userId, user }) => ({ id, userId, user })) : [],
 		defaultAssigneeId: (schedule?.source ?? task).assignedToId,
+		canCreateSeries: actor.canManage && !schedule && !task.repeatAfterCompletion && !task.completionRepeatFromId,
+		completionRepeat: {
+			interval: task.repeatAfterCompletion ? task.cadenceIntervalMinutes : null,
+			canConfigure: actor.canManage && canConfigureCompletionRepeat(task),
+			isGenerated: Boolean(task.completionRepeatFromId),
+		},
 		cadenceEndsAt:
 			task.isRecurring && !schedule
 				? getAssignedTaskPeriodBounds(now, task.cadenceIntervalMinutes, timeZone).periodEnd
@@ -606,8 +624,13 @@ export const readTaskTimingDetails = async ({
 					assignedToId: occurrence.assignedToId,
 					reminderInput: getReminderInput(occurrence.reminder, occurrenceZone, Boolean(schedule)),
 					canEdit:
-						context.canEditTiming && !occurrence.skippedAt && !occurrence._count.logs && occurrence.status === "ACTIVE",
+						context.canEditTiming &&
+						!occurrence.completionRepeatFromId &&
+						!occurrence.skippedAt &&
+						!occurrence._count.logs &&
+						occurrence.status === "ACTIVE",
 					canSetReminder:
+						!occurrence.completionRepeatFromId &&
 						!occurrence.skippedAt &&
 						occurrence.status === "ACTIVE" &&
 						(actor.canManage || occurrence.assignedToId === actor.userId),
@@ -632,7 +655,10 @@ export const readTaskTimingDetails = async ({
 					following,
 				}
 			: null,
-		following: (timing?.position === occurrence?.schedulePosition ? following : timing) ?? null,
+		following:
+			completionFollowing ??
+			(timing?.position === occurrence?.schedulePosition ? following : timing) ??
+			null,
 	};
 };
 type TimingEdit = {
@@ -667,7 +693,13 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 		return { scope: edit.scope, timing: getOccurrenceTiming(task), timeZone };
 	}
 	if (edit.scope === "occurrence") {
-		if (task.schedule || task.isRecurring || task.skippedAt || task.status !== "ACTIVE") {
+		if (
+			task.schedule ||
+			task.isRecurring ||
+			task.skippedAt ||
+			task.status !== "ACTIVE" ||
+			task.completionRepeatFromId
+		) {
 			throw badTiming("This task cannot be rescheduled.");
 		}
 		const position = task.schedulePosition ?? 0;
@@ -714,6 +746,8 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 	}
 
 	if (!actor.canManage) throw new TRPCError({ code: "FORBIDDEN", message: "Only approvers can manage a series" });
+	if (task.repeatAfterCompletion || task.completionRepeatFromId)
+		throw badTiming("This task follows completion-based timing.");
 	const interval = edit.interval;
 	if (!interval || !TASK_SCHEDULE_INTERVALS.some((supported) => interval === supported)) {
 		throw badTiming("Choose a repeat interval.");

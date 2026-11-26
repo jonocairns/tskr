@@ -29,6 +29,11 @@ import {
 	hasAssignedTaskCapacity,
 	lockAssignedTask,
 } from "@/server/assignedTaskState";
+import {
+	archiveCompletionRepeat,
+	getCompletionRepeatAncestorIds,
+	saveCompletionRepeat,
+} from "@/server/completionRepeats";
 import { mcpTaskCredentialsRouter } from "@/server/mcpTaskCredentials";
 import {
 	findTaskCompletionCandidates,
@@ -152,6 +157,9 @@ export const assignedTasksRouter = router({
 	saveTiming: householdProcedure(taskTimingEditSchema).mutation(({ ctx, input }) =>
 		saveTaskTiming({ ...input, actor: getTimingActor(ctx), edit: input }),
 	),
+	saveCompletionRepeat: approverProcedure(
+		completeAssignedTaskSchema.extend({ interval: taskScheduleIntervalSchema.nullable() }),
+	).mutation(({ input }) => saveCompletionRepeat(input)),
 	skipOccurrence: approverProcedure(completeAssignedTaskSchema).mutation(({ ctx, input }) =>
 		skipTaskOccurrence({ ...input, actor: getTimingActor(ctx) }),
 	),
@@ -254,6 +262,24 @@ export const assignedTasksRouter = router({
 			if (task.occurrenceScheduleId) {
 				throw new TRPCError({ code: "BAD_REQUEST", message: "Use task details to edit this occurrence" });
 			}
+			if (task.status === "WAITING_FOR_COMPLETION") {
+				throw new TRPCError({ code: "BAD_REQUEST", message: "Task is not active" });
+			}
+			if (task.repeatAfterCompletion || task.completionRepeatFromId) {
+				if (
+					input.isRecurring !== undefined ||
+					input.cadenceTarget !== undefined ||
+					input.cadenceIntervalMinutes !== undefined
+				) {
+					throw new TRPCError({ code: "BAD_REQUEST", message: "Use task details to change when this task repeats" });
+				}
+				const assignedTask = await tx.assignedTask.update({ where: { id }, data: { assignedToId: input.assigneeId } });
+				await tx.assignedTask.updateMany({
+					where: { completionRepeatFromId: id, status: "WAITING_FOR_COMPLETION" },
+					data: { assignedToId: input.assigneeId },
+				});
+				return { assignedTask };
+			}
 			if (task.schedule) {
 				const { versions } = task.schedule;
 				const latestRotation = versions.findIndex(readTaskRotation);
@@ -318,7 +344,13 @@ export const assignedTasksRouter = router({
 			await lockAssignedTask(tx, id, householdId);
 			const task = await tx.assignedTask.findFirst({
 				where: { id, householdId, archivedAt: null },
-				select: { id: true, occurrenceScheduleId: true, schedule: { select: { id: true } } },
+				select: {
+					id: true,
+					occurrenceScheduleId: true,
+					schedule: { select: { id: true } },
+					completionRepeatFromId: true,
+					completionRepeatNext: { select: { id: true } },
+				},
 			});
 			if (!task) {
 				throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
@@ -327,6 +359,10 @@ export const assignedTasksRouter = router({
 				throw new TRPCError({ code: "BAD_REQUEST", message: "Use task details to skip this occurrence" });
 			}
 			const archivedAt = new Date();
+			if (task.completionRepeatFromId || task.completionRepeatNext) {
+				await archiveCompletionRepeat(tx, id, archivedAt);
+				return { ok: true };
+			}
 			await tx.assignedTask.update({ where: { id }, data: { archivedAt } });
 			if (task.schedule) {
 				await tx.assignedTask.updateMany({
@@ -360,7 +396,30 @@ export const assignedTasksRouter = router({
 			}
 			const time = getCompletionTime(input.performedAt);
 			let task = selected;
-			if (time.performedAt && selected.occurrenceScheduleId && !isAssignedTaskInWindow(selected, time.at)) {
+			if (
+				time.performedAt &&
+				selected.completionRepeatFromId &&
+				selected.availableAt &&
+				time.at < selected.availableAt
+			) {
+				const taskIds = await getCompletionRepeatAncestorIds(tx, id);
+				const [match] = await findTaskCompletionCandidates(tx, {
+					householdId,
+					presetId: selected.preset.id,
+					taskIds,
+					at: time.at,
+				});
+				if (match) {
+					await ensureAssignedTaskCapacity({
+						tx,
+						task: match,
+						householdId,
+						at: time.at,
+						timeZone: match.household.timeZone ?? DEFAULT_TIME_ZONE,
+					});
+					task = { ...match, preset: selected.preset };
+				}
+			} else if (time.performedAt && selected.occurrenceScheduleId && !isAssignedTaskInWindow(selected, time.at)) {
 				const scope = {
 					householdId,
 					presetId: selected.preset.id,

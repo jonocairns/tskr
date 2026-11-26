@@ -31,7 +31,11 @@ export const getHouseholdAssignedTasks = async (
 			householdId,
 			archivedAt: null,
 			...(manage
-				? { occurrenceScheduleId: null, OR: [{ status: "ACTIVE" }, { schedule: { isNot: null } }] }
+				? {
+						occurrenceScheduleId: null,
+						NOT: { completionRepeatNext: { is: { status: { not: "WAITING_FOR_COMPLETION" } } } },
+						OR: [{ status: "ACTIVE" }, { schedule: { isNot: null } }],
+					}
 				: {
 						status: "ACTIVE",
 						skippedAt: null,

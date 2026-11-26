@@ -63,6 +63,7 @@ enum InviteStatus {
 enum AssignedTaskStatus {
   ACTIVE
   COMPLETED
+  WAITING_FOR_COMPLETION
 }
 
 model User {
@@ -449,6 +450,10 @@ model AssignedTask {
   skippedAt              DateTime?
   schedule               TaskSchedule?      @relation("TaskScheduleSource")
   reminder               TaskReminder?
+  repeatAfterCompletion  Boolean            @default(false)
+  completionRepeatFromId String?            @unique
+  completionRepeatFrom   AssignedTask?      @relation("CompletionRepeat", fields: [completionRepeatFromId], references: [id], onDelete: SetNull)
+  completionRepeatNext   AssignedTask?      @relation("CompletionRepeat")
 
   @@unique([occurrenceScheduleId, schedulePosition])
 
