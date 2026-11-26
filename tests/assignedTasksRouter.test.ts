@@ -6,10 +6,14 @@ import type { IncomingMessage } from "node:http";
 import https from "node:https";
 import path from "node:path";
 import type { AssignedTask, Prisma } from "@prisma/client";
+import { register } from "@/instrumentation";
 import { getDashboardData } from "@/lib/dashboard/queries";
+import { getServerT } from "@/lib/i18nServer";
 import { prisma } from "@/lib/prisma";
 import { broadcastPush, isPushConfigured, type PushSender, sendSubscriptionPush } from "@/lib/push";
 import { getPerformedAtOptions } from "@/lib/taskPerformedAt";
+import { TASK_RECAP_KIND } from "@/lib/taskRecaps";
+import { readReminderSignInHref } from "@/lib/tasks/href";
 import { getTasksManageData, getTasksTodoData, getTasksTodoPageData } from "@/lib/tasks/queries";
 import { getStartOfWeekInTimeZone } from "@/lib/timeZones";
 import { getWeekViewData } from "@/lib/week-view/queries";
@@ -17,6 +21,8 @@ import { hasAssignedTaskCapacity, lockAssignedTask } from "@/server/assignedTask
 import { assignedTasksRouter } from "@/server/routers/assignedTasks";
 import { logsRouter } from "@/server/routers/logs";
 import { presetsRouter } from "@/server/routers/presets";
+import { pushRouter } from "@/server/routers/push";
+import { runTaskRecapTick } from "@/server/taskRecapRunner";
 import { runTaskReminderTick } from "@/server/taskReminderRunner";
 import { refreshHouseholdTaskOccurrences } from "@/server/taskSchedules";
 
@@ -44,15 +50,17 @@ jest.mock("@/server/trpc", () => {
 	return {
 		router: t.router,
 		protectedProcedure: t.procedure,
+		publicProcedure: t.procedure,
 		householdProcedure: procedure,
 		approverProcedure: procedure,
 	};
 });
 jest.mock("@/lib/i18nServer", () => ({
-	getServerT:
+	getServerT: jest.fn(
 		async () =>
-		(key: string, params: Record<string, unknown> = {}) =>
-			key.replace(/\{\{(\w+)\}\}/g, (_, name) => String(params[name])),
+			(key: string, params: Record<string, unknown> = {}) =>
+				key.replace(/\{\{(\w+)\}\}/g, (_, name) => String(params[name])),
+	),
 }));
 jest.mock("@/server-config", () => {
 	const { config } = jest.requireActual<typeof import("@/server-config")>("@/server-config");
@@ -67,11 +75,15 @@ jest.mock("@/server-config", () => {
 		},
 	};
 });
-jest.mock("@/lib/push", () => ({
-	...jest.requireActual<typeof import("@/lib/push")>("@/lib/push"),
-	isPushConfigured: jest.fn(() => false),
-	broadcastPush: jest.fn(),
-}));
+jest.mock("@/lib/push", () => {
+	const actual = jest.requireActual<typeof import("@/lib/push")>("@/lib/push");
+	return {
+		...actual,
+		isPushConfigured: jest.fn(() => false),
+		broadcastPush: jest.fn(),
+		sendSubscriptionPush: jest.fn(actual.sendSubscriptionPush),
+	};
+});
 
 const { directory } = jest.requireMock("@/lib/prisma") as { directory: string };
 const householdId = "household";
@@ -89,6 +101,7 @@ const complete = assignedTasksRouter.createCaller(context("doer"));
 const ownLogs = logsRouter.createCaller(context("doer"));
 const approval = logsRouter.createCaller(context("approver"));
 const presets = presetsRouter.createCaller(context("approver"));
+const notifications = pushRouter.createCaller(context("doer"));
 
 const makeTask = (overrides: Partial<Prisma.AssignedTaskUncheckedCreateInput> = {}) =>
 	prisma.assignedTask.create({
@@ -3130,5 +3143,405 @@ test("rotation edits start at the next position and timing-only edits preserve t
 		});
 		expect(await occurrence(2)).toMatchObject({ assignedToId: "approver", availableAt: new Date("2026-12-08T03:00Z") });
 		expect(await occurrence(3)).toMatchObject({ assignedToId: "doer" });
+	});
+});
+
+test("recaps default off, follow the next saved time, and never backfill a newly enabled slot", async () => {
+	await withTaskClock("2026-11-24T06:00:00Z", async () => {
+		await reminderSetup();
+		await makeTask();
+		const sender = fakePush();
+		const tick = () => runTaskRecapTick({ sender });
+		const save = (frequency: "OFF" | "DAILY" | "WEEKLY", time?: string, day?: number) =>
+			notifications.updatePreferences({ householdId, recap: { frequency, time, day } });
+
+		expect(await notifications.preferences({ householdId })).toMatchObject({
+			recapFrequency: "OFF",
+			recapFollowOpen: false,
+			recapTimeZone: null,
+		});
+		await save("DAILY", "20:00");
+		await save("DAILY", "21:00");
+		jest.setSystemTime(new Date("2026-11-24T07:00:00Z"));
+		await tick();
+		await save("OFF");
+		jest.setSystemTime(new Date("2026-11-24T08:00:00Z"));
+		await tick();
+		jest.setSystemTime(new Date("2026-11-24T08:10:00Z"));
+		await save("DAILY");
+		await tick();
+		expect(sender).not.toHaveBeenCalled();
+
+		jest.setSystemTime(new Date("2026-11-25T08:00:00Z"));
+		await tick();
+		expect(sender).toHaveBeenCalledTimes(1);
+		expect(sender.mock.calls[0][1].title).toBe("Daily task recap");
+
+		await save("DAILY", "21:15");
+		jest.setSystemTime(new Date("2026-11-25T08:15:00Z"));
+		await tick();
+		expect(sender).toHaveBeenCalledTimes(1);
+
+		await save("WEEKLY", "21:00", 5);
+		jest.setSystemTime(new Date("2026-11-26T08:00:00Z"));
+		await tick();
+		expect(sender).toHaveBeenCalledTimes(1);
+		jest.setSystemTime(new Date("2026-11-27T08:00:00Z"));
+		await tick();
+		expect(sender).toHaveBeenCalledTimes(2);
+		expect(sender.mock.calls[1][1].title).toBe("Weekly task recap");
+	});
+});
+
+test.each([
+	["SKIPPED", "21:00", "08:00"],
+	["FAILED", "21:00", "08:00"],
+	["RETRY", "20:15", "07:15"],
+] as const)(
+	"after a %s slot at 20:00 a recap explicitly moved to %s can use the same period",
+	async (firstStatus, time, dueUtc) => {
+		await withTaskClock("2026-11-24T06:00:00Z", async () => {
+			await reminderSetup();
+			await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY" } });
+			const oldTask = firstStatus === "SKIPPED" ? null : await makeTask();
+			const sender = fakePush();
+			if (firstStatus !== "SKIPPED") sender.mockResolvedValueOnce(firstStatus);
+			jest.setSystemTime(new Date(reminderDue));
+			await runTaskRecapTick({ sender });
+			const original = await prisma.scheduledPushDelivery.findFirstOrThrow({ where: { kind: TASK_RECAP_KIND } });
+			expect(original.status).toBe(firstStatus);
+			const attempted = firstStatus === "SKIPPED" ? 0 : 1;
+			expect(sender).toHaveBeenCalledTimes(attempted);
+
+			await notifications.updatePreferences({ householdId, recap: { time } });
+			jest.setSystemTime(new Date("2026-11-24T07:01:00Z"));
+			await runTaskRecapTick({ sender });
+			expect(sender).toHaveBeenCalledTimes(attempted);
+			if (oldTask) await makeLog(oldTask);
+			const task = await makeTask();
+
+			jest.setSystemTime(new Date(`2026-11-24T${dueUtc}:00Z`));
+			await runTaskRecapTick({ sender });
+			await runTaskRecapTick({ sender });
+			expect(sender).toHaveBeenCalledTimes(attempted + 1);
+			expect(
+				await prisma.scheduledPushDelivery.findMany({ where: { kind: TASK_RECAP_KIND }, include: { items: true } }),
+			).toMatchObject([
+				{ periodKey: original.periodKey, scheduledAt: new Date(), status: "SENT", items: [{ taskId: task.id }] },
+			]);
+		});
+	},
+);
+
+test.each(["SENT", "AMBIGUOUS"] as const)(
+	"a %s device seals the period even when another device can retry",
+	async (outcome) => {
+		await withTaskClock("2026-11-24T06:00:00Z", async () => {
+			await reminderSetup();
+			await prisma.pushSubscription.create({
+				data: { id: "other", endpoint: "https://push.invalid/other", userId: "doer", p256dh: "fake", auth: "fake" },
+			});
+			await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY" } });
+			await makeTask();
+			const sender = fakePush("RETRY").mockResolvedValueOnce(outcome);
+			jest.setSystemTime(new Date(reminderDue));
+			await runTaskRecapTick({ sender });
+			expect(await prisma.scheduledPushDelivery.findFirstOrThrow({ where: { kind: TASK_RECAP_KIND } })).toMatchObject({
+				status: "RETRY",
+			});
+			await notifications.updatePreferences({ householdId, recap: { time: "21:00" } });
+			jest.setSystemTime(new Date("2026-11-24T07:01:00Z"));
+			await runTaskRecapTick({ sender });
+			jest.setSystemTime(new Date("2026-11-24T08:00:00Z"));
+			await runTaskRecapTick({ sender });
+			expect(sender).toHaveBeenCalledTimes(2);
+			expect(await prisma.scheduledPushDelivery.findFirstOrThrow({ where: { kind: TASK_RECAP_KIND } })).toMatchObject({
+				scheduledAt: new Date(reminderDue),
+			});
+		});
+	},
+);
+
+test.each(["opt out", "leave", "stop following Open", "complete", "enter quiet hours", "expire"])(
+	"a recap does not disclose a task when the recipient can %s while translation loads",
+	async (change) => {
+		await withTaskClock("2026-11-24T06:00:00Z", async () => {
+			const member = await reminderSetup();
+			const task = await makeTask({ assignedToId: null });
+			await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY", followOpen: true } });
+			const sender = fakePush();
+			const translate = await getServerT();
+			const whileLoading = jest.fn(async () => {
+				switch (change) {
+					case "opt out":
+						await notifications.updatePreferences({ householdId, recap: { frequency: "OFF" } });
+						break;
+					case "leave":
+						await prisma.householdMember.delete({ where: { id: member.id } });
+						break;
+					case "stop following Open":
+						await notifications.updatePreferences({ householdId, recap: { followOpen: false } });
+						break;
+					case "complete":
+						await makeLog(task, { status: "PENDING" });
+						break;
+					case "enter quiet hours":
+						await notifications.updatePreferences({ householdId, quietHours: { from: "20:00", until: "08:00" } });
+						break;
+					case "expire":
+						jest.setSystemTime(new Date("2026-11-24T07:30:00Z"));
+						break;
+				}
+				return translate;
+			});
+			jest.mocked(getServerT).mockImplementationOnce(whileLoading);
+			jest.setSystemTime(new Date(reminderDue));
+			await runTaskRecapTick({ sender });
+			expect(whileLoading).toHaveBeenCalledTimes(1);
+			expect(sender).not.toHaveBeenCalled();
+		});
+	},
+);
+
+test("a recap resolved across midnight sends once for the intended date", async () => {
+	await withTaskClock("2027-03-28T00:55:00Z", async () => {
+		const member = await reminderSetup();
+		await makeTask({ isRecurring: false });
+		await prisma.notificationPreference.update({
+			where: { membershipId: member.id },
+			data: { recapFrequency: "DAILY", recapTime: "23:45", recapTimeZone: "America/Godthab" },
+		});
+		const sender = fakePush();
+		const tick = async (date: string) => {
+			jest.setSystemTime(new Date(date));
+			await runTaskRecapTick({ sender });
+		};
+		await tick("2027-03-28T00:59:59Z");
+		expect(sender).not.toHaveBeenCalled();
+		await tick("2027-03-28T01:10:00Z");
+		await tick("2027-03-28T01:11:00Z");
+		await tick("2027-03-28T12:00:00Z");
+		expect(sender).toHaveBeenCalledTimes(1);
+		expect(sender.mock.calls[0][2]).toBe(1200);
+		expect(await prisma.scheduledPushDelivery.findMany({ where: { kind: TASK_RECAP_KIND } })).toMatchObject([
+			{ periodKey: "DAILY:2027-03-27", status: "SENT" },
+		]);
+	});
+});
+
+test("weekly recaps select current actionable work and retain an authorized link to that set", async () => {
+	await withTaskClock("2026-11-24T05:00:00Z", async () => {
+		const member = await reminderSetup({ taskReminders: false });
+		await notifications.updatePreferences({
+			householdId,
+			recap: { frequency: "WEEKLY", day: 2, time: "07:00", timeZone: "UTC" },
+		});
+		await notifications.updatePreferences({ householdId, recap: { frequency: "WEEKLY", followOpen: true } });
+
+		const weekly = await makeTask({ cadenceIntervalMinutes: 10080, cadenceTarget: 2 });
+		await makeLog(weekly, { createdAt: new Date("2026-11-22T05:00:00Z") });
+		await makeLog(weekly, { createdAt: new Date("2026-11-23T05:00:00Z") });
+		await makeLog(weekly, {
+			createdAt: new Date("2026-11-23T06:00:00Z"),
+			performedAt: new Date("2026-11-22T06:00:00Z"),
+		});
+		const open = await makeTask({ assignedToId: null, isRecurring: false });
+		await prisma.taskReminder.create({ data: { taskId: open.id, mode: "OFF" } });
+		await makeTask({ assignedToId: "approver" });
+		await makeTask({ availableAt: new Date("2026-11-23T05:00:00Z") });
+		await makeTask({ intendedAt: new Date("2026-11-24T08:00:00Z") });
+		await makeTask({ dueAt: new Date("2026-11-24T08:00:00Z") });
+		await makeTask({ expiresAt: new Date("2026-11-24T08:00:00Z") });
+		await makeTask({ archivedAt: new Date() });
+		await makeTask({ assignedAt: new Date("2026-11-25T00:00:00Z") });
+		await oneOffReminder();
+		const fulfilled = await makeTask();
+		await makeLog(fulfilled);
+		const pending = await makeTask({ cadenceTarget: 2 });
+		await makeLog(pending, { status: "PENDING" });
+
+		jest.setSystemTime(new Date(reminderDue));
+		const sender = fakePush();
+		await Promise.all([runTaskRecapTick({ sender }), runTaskRecapTick({ sender })]);
+		await runTaskRecapTick({ sender });
+		expect(sender).toHaveBeenCalledTimes(1);
+		const delivery = await prisma.scheduledPushDelivery.findFirstOrThrow({
+			where: { kind: TASK_RECAP_KIND },
+			include: { items: true },
+		});
+		expect(delivery).toMatchObject({
+			membershipId: member.id,
+			periodKey: "WEEKLY:2026-11-23",
+			status: "SENT",
+		});
+		expect(delivery.items.map(({ taskId }) => taskId).sort()).toEqual([open.id, weekly.id].sort());
+		const payload = sender.mock.calls[0][1];
+		expect(payload).toMatchObject({
+			title: "Weekly task recap",
+			body: "Vacuum (1 of 2 this week)\nVacuum\n2 done this week",
+			url: `/${householdId}/tasks?userId=doer&reminder=${delivery.id}#reminded-tasks`,
+		});
+		expect(readReminderSignInHref(payload.url ?? null)).toBe(payload.url);
+
+		const load = (actingUserId = "doer") =>
+			getTasksTodoPageData({
+				householdId,
+				actingUserId,
+				userId: "doer",
+				reminderId: delivery.id,
+				timeZone: "Pacific/Auckland",
+			});
+		expect((await load()).remindedEntries).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ id: weekly.id, progress: 1 }),
+				expect.objectContaining({ id: open.id }),
+			]),
+		);
+		expect((await load("approver")).remindedEntries).toBeNull();
+		await complete.complete({ householdId, id: open.id });
+		expect((await load()).remindedEntries?.map(({ id }) => id)).toEqual([weekly.id]);
+		jest.setSystemTime(new Date("2026-11-29T20:00:00Z"));
+		expect((await load()).remindedEntries).toEqual([]);
+	});
+});
+
+test("recaps skip no-action weeks, quiet hours in household time, and expired windows", async () => {
+	await withTaskClock("2026-11-24T06:00:00Z", async () => {
+		await reminderSetup({ quietFrom: "20:30", quietUntil: "06:00" });
+		await notifications.updatePreferences({
+			householdId,
+			recap: { frequency: "WEEKLY", day: 2, time: "07:00", timeZone: "UTC" },
+		});
+		const open = await makeTask({ assignedToId: null });
+		const finished = await makeTask();
+		await makeLog(finished);
+		const sender = fakePush();
+		const tick = () => runTaskRecapTick({ sender });
+		jest.setSystemTime(new Date(reminderDue));
+		await tick(); // The completed work alone must produce no recap.
+
+		await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY", time: "07:30" } });
+		await prisma.assignedTask.update({ where: { id: open.id }, data: { assignedToId: "doer" } });
+		jest.setSystemTime(new Date("2026-11-24T07:30:00Z"));
+		await tick(); // 20:30 in Auckland, even though the recap's zone is UTC.
+
+		await notifications.updatePreferences({ householdId, quietHours: null });
+		jest.setSystemTime(new Date("2026-11-27T08:00:00Z"));
+		await tick();
+		expect(sender).not.toHaveBeenCalled();
+		expect(
+			await prisma.scheduledPushDelivery.findMany({
+				where: { kind: TASK_RECAP_KIND },
+				orderBy: { scheduledAt: "asc" },
+			}),
+		).toMatchObject([
+			{ periodKey: "WEEKLY:2026-11-23", status: "SKIPPED" },
+			{ periodKey: "DAILY:2026-11-24", status: "SKIPPED" },
+		]);
+	});
+});
+
+test("recap retries revalidate completion and opt-in with the same delivery contract as reminders", async () => {
+	await withTaskClock("2026-11-24T06:00:00Z", async () => {
+		await reminderSetup();
+		const task = await makeTask();
+		await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY" } });
+
+		jest.setSystemTime(new Date(reminderDue));
+		const sender = fakePush("RETRY");
+		await runTaskRecapTick({ sender });
+		expect(sender).toHaveBeenCalledTimes(1);
+		await notifications.updatePreferences({ householdId, recap: { frequency: "OFF" } });
+		jest.setSystemTime(new Date("2026-11-24T07:01:00Z"));
+		await runTaskRecapTick({ sender });
+		expect(sender).toHaveBeenCalledTimes(1);
+
+		await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY" } });
+		jest.setSystemTime(new Date("2026-11-25T07:00:00Z"));
+		await runTaskRecapTick({ sender });
+		expect(sender).toHaveBeenCalledTimes(2);
+		expect((await quickLog()).entry).toMatchObject({ assignedTaskId: task.id, status: "PENDING" });
+		jest.setSystemTime(new Date("2026-11-25T07:01:00Z"));
+		await runTaskRecapTick({ sender });
+		expect(sender).toHaveBeenCalledTimes(2);
+	});
+});
+
+test("a mixed-device recap retry retains the first link and narrows the new link", async () => {
+	await withTaskClock("2026-11-24T06:00:00Z", async () => {
+		await reminderSetup();
+		await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY" } });
+		const short = await makeTask({ isRecurring: false });
+		const remaining = await makeTask({ isRecurring: false });
+		await prisma.pushSubscription.create({
+			data: { id: "accepted", endpoint: "https://push.invalid/accepted", userId: "doer", p256dh: "fake", auth: "fake" },
+		});
+		jest.setSystemTime(new Date(reminderDue));
+		const sender = fakePush().mockImplementation(async ({ id }) => (id === "accepted" ? "SENT" : "RETRY"));
+		await runTaskRecapTick({ sender });
+		const originalHref = sender.mock.calls[0][1].url;
+		expect(sender).toHaveBeenCalledTimes(2);
+		const { entry } = await complete.complete({ householdId, id: short.id });
+		jest.setSystemTime(new Date("2026-11-24T07:01:00Z"));
+		const retry = fakePush();
+		await runTaskRecapTick({ sender: retry });
+		expect(retry).toHaveBeenCalledTimes(1);
+		const [device, retryPayload] = retry.mock.calls[0];
+		expect(device.id).toBe("device");
+		expect(retryPayload.url).not.toBe(originalHref);
+		await ownLogs.updateStatus({ id: entry.id, action: "revert" });
+		const linkedTasks = async (href: string | undefined, actingUserId = "doer") => {
+			if (!href) throw new Error("Expected a recap link");
+			const { searchParams } = new URL(href, "https://tskr.invalid");
+			const data = await getTasksTodoPageData({
+				householdId,
+				actingUserId,
+				userId: "doer",
+				reminderId: searchParams.get("reminder"),
+				reminderSelection: searchParams.get("selection") ?? undefined,
+				timeZone: "Pacific/Auckland",
+			});
+			return data.remindedEntries?.map(({ id }) => id).sort() ?? null;
+		};
+		expect(await linkedTasks(originalHref)).toEqual([short.id, remaining.id].sort());
+		expect(await linkedTasks(retryPayload.url)).toEqual([remaining.id]);
+		expect(await linkedTasks(retryPayload.url, "approver")).toBeNull();
+	});
+});
+
+test("the existing server startup worker sends recaps and individual reminders through the fake transport", async () => {
+	await withTaskClock("2026-11-24T06:00:00Z", async () => {
+		await reminderSetup();
+		await makeTask();
+		await oneOffReminder();
+		await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY" } });
+		jest.setSystemTime(new Date(reminderDue));
+
+		const pushConfigured = jest.mocked(isPushConfigured);
+		const transport = jest.mocked(sendSubscriptionPush);
+		const originalTransport = transport.getMockImplementation();
+		pushConfigured.mockReturnValue(true);
+		transport.mockClear().mockResolvedValue("SENT");
+		const previousRuntime = process.env.NEXT_RUNTIME;
+		const previousWorker = process.env.TSKR_SCHEDULED_PUSH_WORKER;
+		process.env.NEXT_RUNTIME = "nodejs";
+		process.env.TSKR_SCHEDULED_PUSH_WORKER = "1";
+		try {
+			await register();
+			const getSentCount = () => prisma.scheduledPushDelivery.count({ where: { status: "SENT" } });
+			const deadline = performance.now() + 2_000;
+			while ((await getSentCount()) < 2 && performance.now() < deadline) {
+				await new Promise<void>((resolve) => setImmediate(resolve));
+			}
+			expect(await getSentCount()).toBe(2);
+			expect(transport.mock.calls.map(([, payload]) => payload.title)).toEqual(["Task reminder", "Daily task recap"]);
+		} finally {
+			if (previousRuntime === undefined) delete process.env.NEXT_RUNTIME;
+			else process.env.NEXT_RUNTIME = previousRuntime;
+			if (previousWorker === undefined) delete process.env.TSKR_SCHEDULED_PUSH_WORKER;
+			else process.env.TSKR_SCHEDULED_PUSH_WORKER = previousWorker;
+			pushConfigured.mockReturnValue(false);
+			if (originalTransport) transport.mockImplementation(originalTransport);
+		}
 	});
 });
