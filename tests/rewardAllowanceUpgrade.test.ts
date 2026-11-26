@@ -22,7 +22,8 @@ const deploy = () =>
 		[require.resolve("prisma/build/index.js"), "migrate", "deploy", "--config", configPath],
 		{ env: { ...process.env, DATABASE_URL: databaseUrl }, stdio: "pipe" },
 	);
-const readLogs = () => db.pointLog.findMany({ orderBy: { id: "asc" }, omit: { performedAt: true } });
+const readLogs = () =>
+	db.pointLog.findMany({ orderBy: { id: "asc" }, omit: { performedAt: true, completionRepeatDueAt: true } });
 
 beforeAll(() => {
 	mkdirSync(oldMigrations);

@@ -500,6 +500,7 @@
 	"This removes all members, tasks, and history.": "This removes all members, tasks, and history.",
 	"This removes the task from the list. Its completions stay in Done.": "This removes the task from the list. Its completions stay in Done.",
 	"This task": "This task",
+	"This task advanced to its next occurrence. Change the assignee on the current task.": "This task advanced to its next occurrence. Change the assignee on the current task.",
 	"This time occurs twice. Which one did you mean?": "This time occurs twice. Which one did you mean?",
 	"This week": "This week",
 	"This will remove your dictator access. You will no longer be able to manage settings, members, or invites.": "This will remove your dictator access. You will no longer be able to manage settings, members, or invites.",

@@ -87,7 +87,13 @@ export const reconcileCompletionRepeat = async (tx: TransactionClient, task: Rep
 			assignedTaskId: task.id,
 			...qualifyingCompletion,
 		},
-		select: { createdAt: true, performedAt: true, household: { select: { timeZone: true } } },
+		select: {
+			id: true,
+			createdAt: true,
+			performedAt: true,
+			completionRepeatDueAt: true,
+			household: { select: { timeZone: true } },
+		},
 	});
 	if (!completion) {
 		if (successor && successor.status !== "WAITING_FOR_COMPLETION") {
@@ -96,12 +102,16 @@ export const reconcileCompletionRepeat = async (tx: TransactionClient, task: Rep
 		}
 		return;
 	}
-	// Approval keeps the saved instant, including after a change to the household time zone.
+	// Approval keeps the existing successor. Resubmission restores the window saved for that log.
 	if (successor && successor.status !== "WAITING_FOR_COMPLETION") return;
-	const { timeZone } = completion.household;
-	const localDate = toTaskLocal(getTaskPerformedAt(completion), timeZone).slice(0, 10);
-	const nextLocal = advanceTaskScheduleLocal(`${localDate}T00:00`, task.cadenceIntervalMinutes, 1);
-	const dueAt = resolveTaskLocal(nextLocal, timeZone);
+	let dueAt = completion.completionRepeatDueAt;
+	if (!dueAt) {
+		const { timeZone } = completion.household;
+		const localDate = toTaskLocal(getTaskPerformedAt(completion), timeZone).slice(0, 10);
+		const nextLocal = advanceTaskScheduleLocal(`${localDate}T00:00`, task.cadenceIntervalMinutes, 1);
+		dueAt = resolveTaskLocal(nextLocal, timeZone);
+		await tx.pointLog.update({ where: { id: completion.id }, data: { completionRepeatDueAt: dueAt } });
+	}
 	const timing = { availableAt: dueAt, dueAt };
 	if (successor) {
 		await tx.assignedTask.update({ where: { id: successor.id }, data: { ...timing, status: "ACTIVE" } });
@@ -144,8 +154,13 @@ export const archiveCompletionRepeat = async (tx: TransactionClient, id: string,
 			ON task.id = connected.predecessor OR task.completionRepeatFromId = connected.id
 		)
 		SELECT id FROM connected`;
+	const taskIds = rows.map((row) => row.id);
 	await tx.assignedTask.updateMany({
-		where: { id: { in: rows.map((row) => row.id) }, archivedAt: null },
+		where: {
+			archivedAt: null,
+			// A restored repeat can become a calendar source while its unused successor waits.
+			OR: [{ id: { in: taskIds } }, { occurrenceSchedule: { sourceId: { in: taskIds } } }],
+		},
 		data: { archivedAt },
 	});
 };

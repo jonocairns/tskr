@@ -408,11 +408,15 @@ export const AssignedTasksManager = ({
 			router.refresh();
 		},
 		onError: (error) => {
+			const superseded = error.data?.code === "CONFLICT";
 			toast({
 				title: t("Unable to update task"),
-				description: error.message ?? t("Please try again."),
+				description: superseded
+					? t("This task advanced to its next occurrence. Change the assignee on the current task.")
+					: (error.message ?? t("Please try again.")),
 				variant: "destructive",
 			});
+			if (superseded) router.refresh();
 		},
 	});
 

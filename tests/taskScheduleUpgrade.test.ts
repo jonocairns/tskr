@@ -12,7 +12,7 @@ test("schedule upgrade keeps the flexible task's full history and leaves unrelat
 	const db = new PrismaClient({
 		adapter: new PrismaBetterSqlite3({ url: databaseUrl }),
 		omit: {
-			pointLog: { performedAt: true },
+			pointLog: { performedAt: true, completionRepeatDueAt: true },
 			assignedTask: { repeatAfterCompletion: true, completionRepeatFromId: true },
 		},
 	});

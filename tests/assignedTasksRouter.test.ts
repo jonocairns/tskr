@@ -1090,13 +1090,17 @@ test("a Tuesday completion recorded on Wednesday produces one fortnightly succes
 			(await getTasksManageData({ householdId, userId: "approver", timeZone: "Pacific/Auckland" })).tasks,
 		).toMatchObject([{ id: next.id, repeatAfterCompletion: true }]);
 		await expect(complete.complete({ householdId, id: next.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		await expect(complete.complete({ householdId, id: next.id, performedAt })).rejects.toMatchObject({
+			code: "BAD_REQUEST",
+			message: "Task already completed for this cadence",
+		});
 		await prisma.household.update({ where: { id: householdId }, data: { timeZone: "America/New_York" } });
 		await approval.updateStatus({ id: completion.id, action: "approve" });
 		expect(await completionRepeatSuccessor(task.id)).toMatchObject({ id: next.id, dueAt: due });
 	});
 });
 
-test("rejecting a pending completion restores the predecessor and resubmission reuses the unstarted successor", async () => {
+test("resubmission restores the original successor window after a time zone change and a replacement log", async () => {
 	await withTaskClock("2026-11-24T06:00:00Z", async () => {
 		const task = await makeTask({ isRecurring: false });
 		await manage.saveCompletionRepeat({ householdId, id: task.id, interval: 1440 });
@@ -1106,8 +1110,9 @@ test("rejecting a pending completion restores the predecessor and resubmission r
 		expect(next.dueAt).toEqual(new Date("2026-11-24T11:00:00Z"));
 		jest.setSystemTime(new Date("2026-11-25T06:00:00Z"));
 		await approval.updateStatus({ id: entry.id, action: "reject" });
-		const todo = () =>
-			getTasksTodoData({ householdId, userId: "doer", actingUserId: "doer", timeZone: "Pacific/Auckland" });
+		const timeZone = "America/Los_Angeles";
+		await prisma.household.update({ where: { id: householdId }, data: { timeZone } });
+		const todo = () => getTasksTodoData({ householdId, userId: "doer", actingUserId: "doer", timeZone });
 		expect(await todo()).toMatchObject([{ id: task.id, state: "available" }]);
 		expect(await completionRepeatSuccessor(task.id)).toMatchObject({ id: next.id, status: "WAITING_FOR_COMPLETION" });
 		await expect(complete.complete({ householdId, id: next.id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
@@ -1115,7 +1120,9 @@ test("rejecting a pending completion restores the predecessor and resubmission r
 		expect(await completionRepeatSuccessor(task.id)).toMatchObject({
 			id: next.id,
 			status: "ACTIVE",
+			availableAt: next.availableAt,
 			dueAt: next.dueAt,
+			expiresAt: next.expiresAt,
 		});
 		expect(await todo()).toMatchObject([{ id: next.id, state: "available" }]);
 		await approval.updateStatus({ id: entry.id, action: "reject" });
@@ -1123,11 +1130,109 @@ test("rejecting a pending completion restores the predecessor and resubmission r
 		expect(replacement.entry.assignedTaskId).toBe(task.id);
 		expect(await completionRepeatSuccessor(task.id)).toMatchObject({
 			id: next.id,
-			dueAt: new Date("2026-11-25T11:00:00Z"),
+			dueAt: new Date("2026-11-25T08:00:00Z"), // Wednesday midnight in Los Angeles.
 		});
 		await expect(ownLogs.updateStatus({ id: entry.id, action: "resubmit" })).rejects.toMatchObject({
 			code: "BAD_REQUEST",
 		});
+		await approval.updateStatus({ id: replacement.entry.id, action: "reject" });
+		await ownLogs.updateStatus({ id: entry.id, action: "resubmit" });
+		expect(await completionRepeatSuccessor(task.id)).toMatchObject({
+			id: next.id,
+			availableAt: next.availableAt,
+			dueAt: next.dueAt,
+		});
+		expect(await prisma.pointLog.findUniqueOrThrow({ where: { id: entry.id } })).toMatchObject({
+			status: "PENDING",
+			assignedTaskId: task.id,
+			performedAt: null,
+			createdAt: entry.createdAt,
+		});
+	});
+});
+
+test.each(["PENDING", "APPROVED"] as const)(
+	"a %s completion makes the old Manage assignee edit stale",
+	async (status) => {
+		const task = await makeTask({ isRecurring: false });
+		const input = { householdId, id: task.id };
+		await manage.saveCompletionRepeat({ ...input, interval: 1440 });
+		const edit = { ...input, assigneeId: "approver" };
+		const { entry } = await complete.complete(input);
+		if (status === "APPROVED") await approval.updateStatus({ id: entry.id, action: "approve" });
+		const next = await completionRepeatSuccessor(task.id);
+		await expect(manage.update(edit)).rejects.toMatchObject({ code: "CONFLICT" });
+		expect(await prisma.assignedTask.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({
+			assignedToId: "doer",
+		});
+		expect(next).toMatchObject({ status: "ACTIVE" });
+		expect(await completionRepeatSuccessor(task.id)).toMatchObject({ id: next.id, assignedToId: "doer" });
+
+		await approval.updateStatus({ id: entry.id, action: status === "PENDING" ? "reject" : "revert" });
+		await expect(manage.update(edit)).resolves.toMatchObject({
+			assignedTask: { id: task.id, assignedToId: "approver" },
+		});
+		expect(await completionRepeatSuccessor(task.id)).toMatchObject({
+			id: next.id,
+			status: "WAITING_FOR_COMPLETION",
+			assignedToId: "approver",
+		});
+		await complete.complete(input);
+		expect(await completionRepeatSuccessor(task.id)).toMatchObject({
+			id: next.id,
+			status: "ACTIVE",
+			assignedToId: "approver",
+		});
+	},
+);
+
+test("removing a converted calendar schedule archives its occurrences and the unused completion repeat successor", async () => {
+	await withTaskClock("2026-11-24T06:00:00Z", async () => {
+		const task = await makeTask({ isRecurring: false });
+		const input = { householdId, id: task.id };
+		await manage.saveCompletionRepeat({ ...input, interval: 1440 });
+		const { entry: original } = await complete.complete(input);
+		await approval.updateStatus({ id: original.id, action: "reject" });
+		const waiting = await completionRepeatSuccessor(task.id);
+		expect(waiting.status).toBe("WAITING_FOR_COMPLETION");
+		await manage.saveCompletionRepeat({ ...input, interval: null });
+		await manage.saveTiming({
+			...input,
+			scope: "series",
+			interval: 1440,
+			timing: { ...emptyTiming, show: "2026-11-24T20:00" },
+		});
+		const schedule = await prisma.taskSchedule.findUniqueOrThrow({ where: { sourceId: task.id } });
+		const where = { occurrenceScheduleId: schedule.id };
+		const occurrence = async (schedulePosition: number) => {
+			await refreshHouseholdTaskOccurrences(householdId, new Date());
+			return prisma.assignedTask.findFirstOrThrow({ where: { ...where, schedulePosition } });
+		};
+		jest.setSystemTime(new Date("2026-11-24T08:00:00Z"));
+		const first = await occurrence(0);
+		const { entry: calendar } = await complete.complete({ householdId, id: first.id });
+		jest.setSystemTime(new Date("2026-11-25T08:00:00Z"));
+		const second = await occurrence(1);
+		expect(second.archivedAt).toBeNull();
+		const materializedCount = await prisma.assignedTask.count({ where });
+
+		await manage.delete(input);
+		expect(await prisma.assignedTask.findMany({ where: { archivedAt: new Date() }, select: { id: true } })).toEqual(
+			expect.arrayContaining([task, waiting, first, second].map(({ id }) => ({ id }))),
+		);
+		await expect(complete.complete({ householdId, id: second.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+		await ownLogs.updateStatus({ id: original.id, action: "resubmit" });
+		await ownLogs.updateStatus({ id: calendar.id, action: "revert" });
+		expect(await prisma.pointLog.findUniqueOrThrow({ where: { id: original.id } })).toMatchObject({
+			assignedTaskId: task.id,
+		});
+		expect(await prisma.pointLog.findUniqueOrThrow({ where: { id: calendar.id } })).toMatchObject({
+			assignedTaskId: first.id,
+		});
+		jest.setSystemTime(new Date("2026-11-29T08:00:00Z"));
+		await refreshHouseholdTaskOccurrences(householdId, new Date());
+		expect(await prisma.assignedTask.count({ where: { householdId, archivedAt: null } })).toBe(0);
+		expect(await prisma.assignedTask.count({ where })).toBe(materializedCount);
 	});
 });
 

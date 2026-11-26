@@ -6,7 +6,7 @@ import { AUTH_STATE } from "./support/env";
 
 test.use({ storageState: AUTH_STATE.approver });
 
-test("sets After completion in task details and schedules the next task from the date worked", async ({ page }) => {
+test("schedules from the date worked and refreshes a stale Manage assignee edit", async ({ page }) => {
 	const { householdId, userIds } = await createHousehold([{ user: "approver", role: "APPROVER" }]);
 	const db = getPrisma();
 	const timeZone = "Pacific/Auckland";
@@ -36,15 +36,21 @@ test("sets After completion in task details and schedules the next task from the
 	await editor.getByRole("combobox", { name: "Repeat interval" }).selectOption({ label: "Fortnightly" });
 	await editor.getByRole("button", { name: "Save repeat" }).click();
 	await expect(editor).toBeHidden();
-	await expect(page.getByRole("row").filter({ hasText: label })).toContainText("After completion · Fortnightly");
+	const row = page.getByRole("row").filter({ hasText: label });
+	await expect(row).toContainText("After completion · Fortnightly");
+	const assignee = row.getByRole("combobox", { name: `Assignee for ${label}` });
+	await assignee.click();
+	await page.getByRole("option", { name: "Open" }).click();
 
-	await openTasks(page, householdId);
-	await page.getByRole("button", { name: `Did ${label} earlier` }).click();
-	const complete = page.getByRole("alertdialog", { name: "Did it earlier" });
+	const todo = await page.context().newPage();
+	await openTasks(todo, householdId);
+	await todo.getByRole("button", { name: `Did ${label} earlier` }).click();
+	const complete = todo.getByRole("alertdialog", { name: "Did it earlier" });
 	await complete.getByLabel("When did you do it?").fill(`${worked}T12:00`);
 	await complete.getByRole("button", { name: "Complete", exact: true }).click();
 	await expect(complete).toBeHidden();
-	await expect(page.getByRole("button", { name: `Complete ${label}`, exact: true })).toHaveCount(0);
+	await expect(todo.getByRole("button", { name: `Complete ${label}`, exact: true })).toHaveCount(0);
+	await todo.close();
 
 	const next = await db.assignedTask.findUniqueOrThrow({ where: { completionRepeatFromId: task.id } });
 	const due = at(`${worked.add({ days: 14 })}T00:00`);
@@ -52,7 +58,13 @@ test("sets After completion in task details and schedules the next task from the
 	expect(await db.pointLog.findFirst({ where: { householdId, assignedTaskId: task.id } })).toMatchObject({
 		performedAt: at(`${worked}T12:00`),
 	});
-	await openTasks(page, householdId, "tab=manage&userId=all");
+	await expect(row).toHaveAttribute("data-task-id", task.id);
+	await row.getByRole("button", { name: /^Save/ }).click();
+	await expect(
+		page.getByText("This task advanced to its next occurrence. Change the assignee on the current task."),
+	).toBeVisible();
+	await expect(row).toHaveAttribute("data-task-id", next.id);
+	await expect(assignee).not.toHaveText("Open");
 	await details.click();
 	await expect(editor).toContainText(/Due on /);
 });

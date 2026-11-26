@@ -253,6 +253,7 @@ export const assignedTasksRouter = router({
 							},
 						},
 					},
+					completionRepeatNext: { select: { status: true, archivedAt: true } },
 				},
 			});
 			if (!task) {
@@ -264,6 +265,10 @@ export const assignedTasksRouter = router({
 			}
 			if (task.status === "WAITING_FOR_COMPLETION") {
 				throw new TRPCError({ code: "BAD_REQUEST", message: "Task is not active" });
+			}
+			const successor = task.completionRepeatNext;
+			if (successor && !successor.archivedAt && successor.status !== "WAITING_FOR_COMPLETION") {
+				throw new TRPCError({ code: "CONFLICT", message: "The task advanced to its next occurrence" });
 			}
 			if (task.repeatAfterCompletion || task.completionRepeatFromId) {
 				if (

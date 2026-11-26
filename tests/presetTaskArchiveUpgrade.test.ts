@@ -10,7 +10,7 @@ test("Quick log archive migration preserves tasks, orders, logs and unrelated sc
 	const databaseUrl = `file:${join(directory, "test.db")}`;
 	const db = new PrismaClient({
 		adapter: new PrismaBetterSqlite3({ url: databaseUrl }),
-		omit: { pointLog: { performedAt: true } },
+		omit: { pointLog: { performedAt: true, completionRepeatDueAt: true } },
 	});
 	const migration = readdirSync("prisma/migrations").find((name) => name.endsWith("_archive_preset_tasks"));
 	if (!migration) throw new Error("Archive migration missing");
