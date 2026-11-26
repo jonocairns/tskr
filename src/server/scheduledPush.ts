@@ -167,7 +167,7 @@ export const sendClaimedScheduledPush = async (
 	const outcomes = await Promise.all(
 		claim.devices.map(async (device) => {
 			const outcome = remainingMs <= 0 ? unsent : await sender(device, payload, ttl).catch(() => "AMBIGUOUS" as const);
-			return { device, outcome };
+			return { device, outcome } as const;
 		}),
 	);
 	const now = clock();
