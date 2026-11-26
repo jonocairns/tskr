@@ -1974,6 +1974,38 @@ test("checks task capacity again before retrying a definite rejection", async ()
 	});
 });
 
+test("reclaims live reminders when a short item expires before transport", async () => {
+	await withTaskClock("2026-11-23T20:00:00Z", async () => {
+		await reminderSetup();
+		const short = await oneOffReminder();
+		const longer = await oneOffReminder();
+		await manage.saveTiming({
+			householdId,
+			id: short.id,
+			scope: "occurrence",
+			timing: { ...emptyTiming, by: "2026-11-24T20:01" },
+		});
+		const claimedAt = new Date("2026-11-24T07:00:59.999Z");
+		const transportAt = new Date("2026-11-24T07:01:00.001Z");
+		const clock = jest
+			.fn(() => transportAt)
+			.mockReturnValueOnce(claimedAt)
+			.mockReturnValueOnce(claimedAt)
+			.mockReturnValueOnce(claimedAt);
+		const sender = fakePush();
+		await runTaskReminderTick({ clock, sender });
+		expect(sender).not.toHaveBeenCalled();
+		expect(await prisma.scheduledPushDelivery.findFirst()).toMatchObject({ status: "RETRY", retryAt: transportAt });
+
+		const nextTick = new Date("2026-11-24T07:01:15Z");
+		await runTaskReminderTick({ clock: () => nextTick, sender });
+		await runTaskReminderTick({ clock: () => nextTick, sender });
+		expect(sender).toHaveBeenCalledTimes(1);
+		expect(await prisma.scheduledPushDelivery.findFirst()).toMatchObject({ status: "SENT", retryAt: null });
+		expect(await prisma.scheduledPushItem.findMany({ select: { taskId: true } })).toEqual([{ taskId: longer.id }]);
+	});
+});
+
 test("an abandoned in-flight claim remains sealed after a worker restart", async () => {
 	await withTaskClock("2026-11-23T20:00:00Z", async () => {
 		const member = await reminderSetup();

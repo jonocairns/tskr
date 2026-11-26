@@ -160,17 +160,19 @@ export const sendClaimedScheduledPush = async (
 	clock: () => Date,
 	sender: PushSender = sendSubscriptionPush,
 ) => {
-	const remainingMs = claim.expiresAt - clock().getTime();
+	const startedAt = clock().getTime();
+	const remainingMs = claim.expiresAt - startedAt;
 	const ttl = Math.floor(remainingMs / 1000);
+	const unsent = claim.items.some((item) => item.expiresAt.getTime() > startedAt) ? "RETRY" : "SKIPPED";
 	const outcomes = await Promise.all(
 		claim.devices.map(async (device) => {
-			const outcome =
-				remainingMs <= 0 ? ("SKIPPED" as const) : await sender(device, payload, ttl).catch(() => "AMBIGUOUS" as const);
+			const outcome = remainingMs <= 0 ? unsent : await sender(device, payload, ttl).catch(() => "AMBIGUOUS" as const);
 			return { device, outcome };
 		}),
 	);
 	const now = clock();
-	const retryAt = new Date(now.getTime() + retryDelayMs);
+	// Expiry before transport is definite non-delivery. Reclaim on the next tick without provider backoff.
+	const retryAt = new Date(now.getTime() + (remainingMs <= 0 ? 0 : retryDelayMs));
 	const canRetry = claim.items.some((item) => item.expiresAt > retryAt);
 	await db.$transaction(async (tx) => {
 		// A process that finishes after the abandonment cutoff cannot reopen that attempt.
