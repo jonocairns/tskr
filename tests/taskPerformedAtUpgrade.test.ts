@@ -43,15 +43,10 @@ test("the performed time migration preserves old task links, claims and audit da
 		await db.presetTask.create({
 			data: { id: "preset", householdId: "home", createdById: "user", label: "Vacuum", bucket: "QUICK" },
 		});
-		await db.assignedTask.create({
-			data: {
-				id: "occurrence",
-				householdId: "home",
-				presetId: "preset",
-				cadenceTarget: 1,
-				cadenceIntervalMinutes: 1440,
-			},
-		});
+		await db.$executeRaw`
+			INSERT INTO "AssignedTask" ("id", "householdId", "presetId", "cadenceTarget", "cadenceIntervalMinutes")
+			VALUES ('occurrence', 'home', 'preset', 1, 1440)
+		`;
 		const createdAt = new Date("2026-11-23T11:00:00Z");
 		const approvedAt = new Date("2026-11-23T13:00:00Z");
 		await db.pointLog.createMany({
