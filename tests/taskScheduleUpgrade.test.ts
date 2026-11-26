@@ -9,7 +9,10 @@ import { getAssignedTaskEligibility } from "@/lib/assignedTasks";
 test("schedule upgrade keeps the flexible task's full history and leaves unrelated tables intact", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "tskr-schedule-upgrade-"));
 	const databaseUrl = `file:${join(directory, "test.db")}`;
-	const db = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url: databaseUrl }) });
+	const db = new PrismaClient({
+		adapter: new PrismaBetterSqlite3({ url: databaseUrl }),
+		omit: { pointLog: { performedAt: true } },
+	});
 	const migrations = "prisma/migrations";
 	const target = "20261125010000_task_schedules";
 	const unrelatedSchema = () => db.$queryRaw`

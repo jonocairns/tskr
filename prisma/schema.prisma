@@ -337,6 +337,7 @@ model PointLog {
   revertedAt      DateTime?
   revertedById    String?
   revertedBy      User?           @relation("RevertedBy", fields: [revertedById], references: [id])
+  performedAt     DateTime?
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 

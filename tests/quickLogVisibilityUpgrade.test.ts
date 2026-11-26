@@ -9,7 +9,10 @@ import { getVisiblePresetWhere } from "@/lib/presetVisibility";
 test("Quick log visibility upgrades existing items without changing order rows or historical links", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "tskr-quick-log-visibility-"));
 	const databaseUrl = `file:${join(directory, "test.db")}`;
-	const db = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url: databaseUrl }) });
+	const db = new PrismaClient({
+		adapter: new PrismaBetterSqlite3({ url: databaseUrl }),
+		omit: { pointLog: { performedAt: true } },
+	});
 	const migrations = "prisma/migrations";
 	const migration = "20261125000000_add_quick_log_visibility";
 	const schemaOutsidePresetTable = () => db.$queryRaw`

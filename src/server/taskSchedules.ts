@@ -292,7 +292,7 @@ const getSeriesPreview = async (
 					_count: { select: { logs: true } },
 					logs: {
 						where: { revertedAt: null, status: { in: ["PENDING", "APPROVED"] } },
-						select: { createdAt: true },
+						select: { createdAt: true, performedAt: true },
 						take: 1,
 					},
 				},

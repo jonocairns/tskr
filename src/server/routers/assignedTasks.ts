@@ -3,6 +3,7 @@ import "server-only";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
+import { isAssignedTaskInWindow } from "@/lib/assignedTasks";
 import {
 	presetApprovalOverrideSchema,
 	presetBucketSchema,
@@ -11,6 +12,7 @@ import {
 } from "@/lib/presetInput";
 import { createPresetWithOrdering } from "@/lib/presetTaskOrderManagement";
 import { prisma } from "@/lib/prisma";
+import { performedAtSchema } from "@/lib/taskPerformedAt";
 import { reminderInputSchema } from "@/lib/taskReminders";
 import { taskScheduleIntervalSchema, taskTimingSchema } from "@/lib/taskTiming";
 import { DEFAULT_TIME_ZONE } from "@/lib/timeZones";
@@ -22,8 +24,19 @@ import {
 } from "@/server/assignedTaskCreation";
 import { ensureAssignedTaskCapacity, getAssignedTaskStatus, lockAssignedTask } from "@/server/assignedTaskState";
 import { mcpTaskCredentialsRouter } from "@/server/mcpTaskCredentials";
-import { notifyTaskCompleted, writePresetCompletion } from "@/server/presetCompletion";
-import { previewTaskTiming, readTaskTimingDetails, saveTaskTiming, skipTaskOccurrence } from "@/server/taskSchedules";
+import {
+	findTaskCompletionCandidates,
+	getCompletionTime,
+	notifyTaskCompleted,
+	writePresetCompletion,
+} from "@/server/presetCompletion";
+import {
+	materializeHouseholdTaskOccurrences,
+	previewTaskTiming,
+	readTaskTimingDetails,
+	saveTaskTiming,
+	skipTaskOccurrence,
+} from "@/server/taskSchedules";
 import { approverProcedure, householdProcedure, router } from "@/server/trpc";
 
 const assignmentFieldsSchema = z.object({
@@ -293,14 +306,16 @@ export const assignedTasksRouter = router({
 		});
 	}),
 
-	complete: householdProcedure(completeAssignedTaskSchema).mutation(async ({ ctx, input }) => {
+	complete: householdProcedure(
+		completeAssignedTaskSchema.extend({ performedAt: performedAtSchema.optional() }),
+	).mutation(async ({ ctx, input }) => {
 		const householdId = ctx.household.id;
 		const userId = ctx.session.user.id;
 		const { id } = input;
 
 		const { entry, task } = await prisma.$transaction(async (tx) => {
 			await lockAssignedTask(tx, id, householdId);
-			const task = await tx.assignedTask.findFirst({
+			const selected = await tx.assignedTask.findFirst({
 				where: { id, householdId, archivedAt: null },
 				include: {
 					assignedTo: { select: { name: true, email: true } },
@@ -308,21 +323,34 @@ export const assignedTasksRouter = router({
 					preset: { select: { id: true, label: true, bucket: true, approvalOverride: true } },
 				},
 			});
-			if (!task?.preset) {
+			if (!selected?.preset) {
 				throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
+			}
+			const time = getCompletionTime(input.performedAt);
+			let task = selected;
+			if (time.performedAt && selected.occurrenceScheduleId && !isAssignedTaskInWindow(selected, time.at)) {
+				const scope = {
+					householdId,
+					presetId: selected.preset.id,
+					occurrenceScheduleId: selected.occurrenceScheduleId,
+					at: time.at,
+				};
+				await materializeHouseholdTaskOccurrences(tx, scope);
+				const matches = await findTaskCompletionCandidates(tx, scope);
+				if (matches.length > 1) {
+					throw new TRPCError({ code: "BAD_REQUEST", message: "Several times match. Choose one in Quick log." });
+				}
+				if (matches[0]) task = { ...matches[0], preset: selected.preset };
 			}
 			if (task.status !== "ACTIVE") {
 				throw new TRPCError({ code: "BAD_REQUEST", message: "Task is not active" });
 			}
 
-			// Use the same instant for the eligibility check and the saved completion,
-			// even if the request crosses a household-local cadence boundary.
-			const completedAt = new Date();
 			await ensureAssignedTaskCapacity({
 				tx,
 				task,
 				householdId,
-				at: completedAt,
+				at: time.at,
 				timeZone: task.household.timeZone ?? DEFAULT_TIME_ZONE,
 			});
 
@@ -331,7 +359,7 @@ export const assignedTasksRouter = router({
 				userId,
 				preset: task.preset,
 				task,
-				at: completedAt,
+				...time,
 			});
 			return { entry, task };
 		});

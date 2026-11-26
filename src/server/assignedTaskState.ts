@@ -44,9 +44,9 @@ export const hasAssignedTaskCapacity = async ({
 			revertedAt: null,
 			status: { in: ["PENDING", "APPROVED"] },
 		},
-		select: { createdAt: true },
+		select: { createdAt: true, performedAt: true },
 	});
-	// The original submission already passed its window check. Keep its cadence and occurrence on resubmission.
+	// The original completion already passed its window check. Keep its cadence and occurrence on resubmission.
 	const computeState = resubmitting ? computeAssignedTaskState : getAssignedTaskEligibility;
 	const state = computeState({ task, logs, now: at, timeZone });
 	return state.isActive;

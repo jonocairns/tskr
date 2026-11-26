@@ -7,6 +7,7 @@ import { applyUserPresetOrdering } from "@/lib/presetTaskOrdering";
 import { getVisiblePresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
 import { getRewardClaimAllowance } from "@/lib/rewardClaimLimits";
+import { taskPerformedAtWhere } from "@/lib/taskPerformedAt";
 import { DEFAULT_TIME_ZONE, getStartOfWeekInTimeZone, getTimeZoneDayNumber } from "@/lib/timeZones";
 import { refreshHouseholdTaskOccurrences } from "@/server/taskSchedules";
 
@@ -49,8 +50,12 @@ export const getHouseholdAssignedTasks = async (
 					revertedAt: null,
 					status: { in: [LogStatus.PENDING, LogStatus.APPROVED] },
 				},
-				select: { createdAt: true, status: true, user: { select: { id: true, name: true, email: true } } },
-				orderBy: { createdAt: "asc" },
+				select: {
+					createdAt: true,
+					performedAt: true,
+					status: true,
+					user: { select: { id: true, name: true, email: true } },
+				},
 			},
 		},
 		orderBy: { assignedAt: "desc" },
@@ -220,7 +225,7 @@ export async function getDashboardData(userId: string, householdId: string) {
 			kind: { in: ["PRESET", "TIMED"] },
 			revertedAt: null,
 			status: { in: [LogStatus.PENDING, LogStatus.APPROVED] },
-			createdAt: { gte: getStartOfWeekInTimeZone(now, timeZone) },
+			...taskPerformedAtWhere({ gte: getStartOfWeekInTimeZone(now, timeZone) }),
 		},
 	});
 

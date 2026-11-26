@@ -1,8 +1,9 @@
 "use client";
 
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, ClockIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { PerformedAtField } from "@/components/PerformedAtField";
 import { SaveToQuickLogButton } from "@/components/SaveToQuickLogButton";
 import { TaskTimingDetails } from "@/components/TaskTimingDetails";
 import {
@@ -26,6 +27,7 @@ import { formatCadenceInterval, getBucketLabels } from "@/lib/assignedTasksCaden
 import { type DateFormat, formatDateTime, type TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import type { DurationKey } from "@/lib/points";
+import { parsePerformedAtInput } from "@/lib/taskPerformedAt";
 import { getTodoTaskAnchor } from "@/lib/tasks/href";
 import { trpc } from "@/lib/trpc/react";
 
@@ -85,6 +87,9 @@ export const AssignedTaskTable = ({
 	// Keep the last entry rendered while the dialog animates closed.
 	const [confirmEntry, setConfirmEntry] = useState<AssignedTaskEntry | null>(null);
 	const [confirmOpen, setConfirmOpen] = useState(false);
+	const [lateEntry, setLateEntry] = useState<AssignedTaskEntry | null>(null);
+	const [performedLocal, setPerformedLocal] = useState("");
+	const performedAt = performedLocal ? parsePerformedAtInput(performedLocal, timeZone) : null;
 	const bucketLabels = getBucketLabels(t);
 	const formatWhen = useRelativeWhen({ timeZone, dateFormat, timeFormat });
 	const [isMobile, setIsMobile] = useState(false);
@@ -98,6 +103,7 @@ export const AssignedTaskTable = ({
 
 	const completeMutation = trpc.assignedTasks.complete.useMutation({
 		onSuccess: (result) => {
+			setLateEntry(null);
 			const isPendingApproval = result.entry.status === "PENDING";
 			toast({
 				title: isPendingApproval ? t("Submitted for approval") : t("Task completed"),
@@ -110,18 +116,20 @@ export const AssignedTaskTable = ({
 			});
 			router.refresh();
 		},
-		onError: (error) => {
-			toast({
-				title: t("Unable to complete task"),
-				description: error.message ?? t("Please try again."),
-				variant: "destructive",
-			});
+		onError: (error, input) => {
+			if (!input?.performedAt) {
+				toast({
+					title: t("Unable to complete task"),
+					description: error.message ?? t("Please try again."),
+					variant: "destructive",
+				});
+			}
 			if (error.data?.code === "BAD_REQUEST") router.refresh();
 		},
 	});
 
-	const handleComplete = (taskId: string) => {
-		completeMutation.mutate({ householdId, id: taskId });
+	const handleComplete = (taskId: string, performedAt?: Date) => {
+		completeMutation.mutate({ householdId, id: taskId, performedAt });
 	};
 
 	const isPending = completeMutation.isPending;
@@ -135,7 +143,7 @@ export const AssignedTaskTable = ({
 					<TableHead className="w-20 text-right sm:hidden">{t("Progress")}</TableHead>
 					<TableHead className="hidden w-32 sm:table-cell lg:w-40">{t("Progress")}</TableHead>
 					<TableHead className="hidden w-48 sm:table-cell lg:w-56">{t("Cadence")}</TableHead>
-					<TableHead className="w-16 text-right sm:w-36">{t("Actions")}</TableHead>
+					<TableHead className="w-24 text-right sm:w-40">{t("Actions")}</TableHead>
 				</TableRow>
 			</TableHeader>
 			<TableBody>
@@ -231,7 +239,23 @@ export const AssignedTaskTable = ({
 									</span>
 								</div>
 							</TableCell>
-							<TableCell className="text-right">
+							<TableCell className="whitespace-nowrap text-right">
+								<Button
+									type="button"
+									variant="ghost"
+									size="icon"
+									className="size-8"
+									disabled={isPending}
+									title={t("Did it earlier")}
+									aria-label={t("Did {{task}} earlier", { task: entry.label })}
+									onClick={() => {
+										completeMutation.reset();
+										setPerformedLocal("");
+										setLateEntry(entry);
+									}}
+								>
+									<ClockIcon />
+								</Button>
 								{entry.state === "available" ? (
 									<Button
 										type="button"
@@ -307,6 +331,51 @@ export const AssignedTaskTable = ({
 							{t("Complete")}
 						</AlertDialogAction>
 					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+			<AlertDialog
+				open={Boolean(lateEntry)}
+				onOpenChange={(open) => {
+					if (!open && !isPending) setLateEntry(null);
+				}}
+			>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>{t("Did it earlier")}</AlertDialogTitle>
+						<AlertDialogDescription>
+							{lateEntry?.assignedToOther
+								? t("Complete {{task}}, assigned to {{name}}? You will receive the points.", {
+										task: lateEntry.label,
+										name: lateEntry.assigneeLabel ?? t("Unknown"),
+									})
+								: lateEntry?.label}
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<form
+						className="space-y-4"
+						onSubmit={(event) => {
+							event.preventDefault();
+							if (lateEntry && performedAt && !isPending) handleComplete(lateEntry.id, performedAt);
+						}}
+					>
+						<PerformedAtField
+							timeZone={timeZone}
+							value={performedLocal}
+							onChange={setPerformedLocal}
+							disabled={isPending}
+						/>
+						{completeMutation.error ? (
+							<p role="alert" className="text-sm text-destructive">
+								{completeMutation.error.message}
+							</p>
+						) : null}
+						<AlertDialogFooter>
+							<AlertDialogCancel disabled={isPending}>{t("Cancel")}</AlertDialogCancel>
+							<Button type="submit" disabled={!performedAt || isPending}>
+								{t("Complete")}
+							</Button>
+						</AlertDialogFooter>
+					</form>
 				</AlertDialogContent>
 			</AlertDialog>
 		</div>

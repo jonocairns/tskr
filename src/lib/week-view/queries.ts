@@ -4,6 +4,7 @@ import { LogStatus } from "@prisma/client";
 
 import { type DateFormat, DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT, type TimeFormat } from "@/lib/formatDate";
 import { prisma } from "@/lib/prisma";
+import { taskPerformedAtWhere } from "@/lib/taskPerformedAt";
 import { DEFAULT_TIME_ZONE } from "@/lib/timeZones";
 import { buildWeekViewTimeline, type WeekViewRange } from "@/lib/week-view/buildTimeline";
 
@@ -52,10 +53,10 @@ export const getWeekViewData = async ({
 			kind: { in: ["PRESET", "TIMED"] },
 			revertedAt: null,
 			status: { in: [LogStatus.PENDING, LogStatus.APPROVED] },
-			createdAt: {
+			...taskPerformedAtWhere({
 				gte: range.start,
 				lt: range.end,
-			},
+			}),
 		},
 		select: {
 			id: true,
@@ -64,6 +65,7 @@ export const getWeekViewData = async ({
 			status: true,
 			duration: true,
 			createdAt: true,
+			performedAt: true,
 			assignedTaskId: true,
 			assignedTask: {
 				select: { assignedTo: { select: { id: true, name: true, email: true } } },
@@ -71,7 +73,6 @@ export const getWeekViewData = async ({
 			preset: { select: { id: true, createdById: true, archivedAt: true, showInQuickLog: true } },
 			user: { select: { id: true, name: true, email: true } },
 		},
-		orderBy: { createdAt: "asc" },
 	});
 	return {
 		range,

@@ -8,7 +8,10 @@ import { PrismaClient } from "@prisma/client";
 test("archive migration upgrades existing tasks additively and preserves log links and unrelated schema", async () => {
 	const directory = mkdtempSync(join(tmpdir(), "tskr-archive-upgrade-"));
 	const databaseUrl = `file:${join(directory, "test.db")}`;
-	const db = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url: databaseUrl }) });
+	const db = new PrismaClient({
+		adapter: new PrismaBetterSqlite3({ url: databaseUrl }),
+		omit: { pointLog: { performedAt: true } },
+	});
 	const migration = readdirSync("prisma/migrations").find((name) => name.endsWith("_archive_assigned_tasks"));
 	if (!migration) throw new Error("Archive migration missing");
 	const deploy = (config: string) =>

@@ -1,4 +1,5 @@
 import { DURATION_KEYS, type DurationKey } from "@/lib/points";
+import { getTaskPerformedAt, type TaskLogTime } from "@/lib/taskPerformedAt";
 import {
 	addDaysInTimeZone,
 	addMonthsInTimeZone,
@@ -60,13 +61,12 @@ export type WeekViewCompletedEntry = {
 
 export type WeekViewTimelineEntry = WeekViewCompletedEntry;
 
-type CompletedLogRecord = {
+type CompletedLogRecord = TaskLogTime & {
 	id: string;
 	description: string;
 	points: number;
 	status: string;
 	duration: string | null;
-	createdAt: Date;
 	assignedTaskId: string | null;
 	assignedTask: { assignedTo: WeekViewMember | null } | null;
 	preset: { id: string; createdById: string | null; archivedAt: Date | null; showInQuickLog: boolean } | null;
@@ -150,7 +150,7 @@ const buildCompletedEntries = ({ completedLogs, saveToQuickLogForUserId }: Build
 	return completedLogs.map<WeekViewCompletedEntry>((log) => ({
 		id: log.id,
 		type: "completed",
-		occurredAt: log.createdAt.toISOString(),
+		occurredAt: getTaskPerformedAt(log).toISOString(),
 		description: log.description,
 		points: log.points,
 		status: resolveCompletedStatus(log.status),
