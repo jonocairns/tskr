@@ -114,6 +114,34 @@ test("logs work earlier from To do and chooses an overlapping Quick log occurren
 	expect(name).toBeDefined();
 	await matches.selectOption({ label: name });
 	await expect(matches).toHaveValue(`task:${moved.id}`);
+
+	const stale = dialog.getByRole("alert");
+	const refresh = dialog.getByRole("button", { name: "Refresh match" });
+	const expectStaleMatch = async () => {
+		await submit.click();
+		await expect(stale).toHaveText("The matching task changed. Refresh the matches and review them before logging.");
+		await expect(submit).toBeDisabled();
+		expect(await db.pointLog.count({ where: { householdId, presetId } })).toBe(0);
+		await refresh.click();
+		await expect(matches).toHaveValue("");
+		await expect(submit).toBeDisabled();
+	};
+	// The moved row retains the same displayed time and assignee while its canonical date changes.
+	await db.taskScheduleVersion.update({
+		where: { scheduleId_firstPosition: { scheduleId: series.id, firstPosition: 0 } },
+		data: { opensLocal: `${earlier.subtract({ days: 1 })}T09:00` },
+	});
+	await expectStaleMatch();
+	const movedOption = matches.locator(`option[value="task:${moved.id}"]`);
+	const newSeriesDate = formatDate(historical.subtract({ days: 2 }).toString(), { timeZone: "UTC" });
+	await expect(movedOption).toContainText(`Series date ${newSeriesDate}`);
+	await matches.selectOption(`task:${moved.id}`);
+
+	const newTime = at(`${historical}T10:00`);
+	await db.assignedTask.update({ where: { id: moved.id }, data: { assignedToId: null, intendedAt: newTime } });
+	await expectStaleMatch();
+	await expect(movedOption).toHaveText(`Open · ${formatDateTime(newTime, { timeZone })}`);
+	await matches.selectOption(`task:${moved.id}`);
 	await submit.click();
 	await expect(dialog).toBeHidden();
 	expect(await db.pointLog.findFirst({ where: { householdId, presetId } })).toMatchObject({

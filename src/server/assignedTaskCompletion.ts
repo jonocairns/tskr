@@ -71,9 +71,7 @@ export const resolveAssignedTaskCompletion = async (
 			throw new TRPCError({ code: "BAD_REQUEST", cause: unavailable });
 		}
 	}
-	// Match historical work at the performed instant without changing an expired turn's assignee.
-	const assignment = isAssignedTaskInWindow(task, time.submittedAt)
-		? await refreshTaskOccurrenceAssignee(tx, task)
-		: null;
+	// Alternate calendar matches were loaded after materialization refreshed the schedule's live turns.
+	const assignment = task === selected ? await refreshTaskOccurrenceAssignee(tx, task, time.submittedAt) : null;
 	return { task: assignment ? { ...task, ...assignment } : task, time };
 };

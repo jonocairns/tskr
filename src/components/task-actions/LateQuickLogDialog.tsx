@@ -3,6 +3,7 @@
 import { skipToken } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { PerformedAtField, usePerformedAtInput } from "@/components/PerformedAtField";
+import { useTaskActions } from "@/components/task-actions/Context";
 import {
 	AlertDialog,
 	AlertDialogCancel,
@@ -27,7 +28,6 @@ export const LateQuickLogDialog = ({
 	timeFormat,
 	disabled,
 	onClose,
-	onLog,
 }: {
 	householdId: string;
 	userId: string;
@@ -37,22 +37,27 @@ export const LateQuickLogDialog = ({
 	timeFormat: TimeFormat;
 	disabled: boolean;
 	onClose: () => void;
-	onLog: (presetId: string, performedAt: Date, assignedTaskId: string | null) => void;
 }) => {
 	const { t } = useTranslation();
+	const { logPreset } = useTaskActions();
 	const id = useId();
 	const [presetId, setPresetId] = useState("");
 	const { performedAt, fieldProps } = usePerformedAtInput(timeZone);
-	const [selection, setSelection] = useState("");
+	const [selection, setSelection] = useState<string | null>(null);
+	const [matchChanged, setMatchChanged] = useState(false);
 	const lookup = trpc.logs.lateQuickLogMatches.useQuery(
 		presetId && performedAt ? { householdId, presetId, performedAt } : skipToken,
-		{ retry: false },
+		{ retry: false, staleTime: 0, refetchOnReconnect: false },
 	);
 	const matches = lookup.data?.matches ?? [];
 	const defaultSelection = lookup.data?.chooseMatch ? "" : matches[0] ? `task:${matches[0].id}` : "extra";
-	const selected = matches.length === 0 ? "extra" : selection || defaultSelection;
+	const selected = selection ?? defaultSelection;
 	const target = matches.find((match) => `task:${match.id}` === selected);
-	const canLog = Boolean(lookup.data && !lookup.isFetching && !lookup.isError && (target || selected === "extra"));
+	const canLog = !matchChanged && lookup.isSuccess && !lookup.isFetching && Boolean(target || selected === "extra");
+	const resetSelection = () => {
+		setSelection(null);
+		setMatchChanged(false);
+	};
 	const selectClass = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm";
 	const matchLabels = matches.map((match) => {
 		const assignee = !match.assigneeId
@@ -92,7 +97,26 @@ export const LateQuickLogDialog = ({
 					className="space-y-4"
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (performedAt && canLog && !disabled) onLog(presetId, performedAt, target?.id ?? null);
+						if (!performedAt || !canLog || disabled) return;
+						const match = target
+							? {
+									id: target.id,
+									assigneeId: target.assigneeId,
+									displayAt: target.displayAt,
+									occurrenceDate: target.occurrenceDate,
+								}
+							: null;
+						logPreset(
+							{ presetId, performedAt, ...(match ? { expectedTarget: match } : { assignedTaskId: null }) },
+							undefined,
+							{
+								onLogged: onClose,
+								onMatchChanged: () => {
+									setMatchChanged(true);
+									setSelection("");
+								},
+							},
+						);
 					}}
 				>
 					<div className="space-y-1.5">
@@ -105,7 +129,7 @@ export const LateQuickLogDialog = ({
 							required
 							onChange={(event) => {
 								setPresetId(event.target.value);
-								setSelection("");
+								resetSelection();
 							}}
 						>
 							<option value="" disabled>
@@ -123,7 +147,7 @@ export const LateQuickLogDialog = ({
 						disabled={disabled}
 						onChange={(value) => {
 							fieldProps.onChange(value);
-							setSelection("");
+							resetSelection();
 						}}
 					/>
 					{lookup.isFetching ? (
@@ -136,7 +160,12 @@ export const LateQuickLogDialog = ({
 							{lookup.error.message}
 						</p>
 					) : null}
-					{matches.length > 0 && !lookup.isError ? (
+					{matchChanged ? (
+						<p role="alert" className="text-sm text-destructive">
+							{t("The matching task changed. Refresh the matches and review them before logging.")}
+						</p>
+					) : null}
+					{!matchChanged && lookup.isSuccess && (matches.length > 0 || selection !== null) ? (
 						<div className="space-y-1.5">
 							<Label htmlFor={`${id}-match`}>{t("Count towards")}</Label>
 							<select
@@ -159,13 +188,27 @@ export const LateQuickLogDialog = ({
 							</select>
 						</div>
 					) : null}
-					{lookup.data && !matches.length && !lookup.isError ? (
+					{!matchChanged && lookup.isSuccess && !matches.length && selection !== "" ? (
 						<p className="text-sm text-muted-foreground">
 							{t("No matching task at that time. This will be logged as extra work.")}
 						</p>
 					) : null}
 					<AlertDialogFooter>
 						<AlertDialogCancel disabled={disabled}>{t("Cancel")}</AlertDialogCancel>
+						{matchChanged ? (
+							<Button
+								type="button"
+								variant="secondary"
+								disabled={disabled || lookup.isFetching}
+								onClick={() => {
+									void lookup.refetch().then(({ isSuccess }) => {
+										if (isSuccess) setMatchChanged(false);
+									});
+								}}
+							>
+								{t("Refresh match")}
+							</Button>
+						) : null}
 						<Button type="submit" disabled={disabled || !canLog}>
 							{t("Log task")}
 						</Button>
