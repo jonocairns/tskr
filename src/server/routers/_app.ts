@@ -5,6 +5,7 @@ import { adminRouter } from "./admin";
 import { assignedTasksRouter } from "./assignedTasks";
 import { claimRouter } from "./claim";
 import { healthRouter } from "./health";
+import { homeAssistantRouter } from "./homeAssistant";
 import { householdsRouter } from "./households/index";
 import { logsRouter } from "./logs";
 import { passwordResetRouter } from "./passwordReset";
@@ -17,6 +18,7 @@ export const appRouter = router({
 	assignedTasks: assignedTasksRouter,
 	claim: claimRouter,
 	health: healthRouter,
+	homeAssistant: homeAssistantRouter,
 	households: householdsRouter,
 	logs: logsRouter,
 	passwordReset: passwordResetRouter,
