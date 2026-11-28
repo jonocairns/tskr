@@ -6,6 +6,7 @@ import {
 	type TaskEligibilityConfig,
 } from "@/lib/assignedTasks";
 import { DURATION_KEYS, type DurationKey, getBucketPoints } from "@/lib/points";
+import { getTaskPerformedAt } from "@/lib/taskPerformedAt";
 import { getTaskUrgency } from "@/lib/taskTiming";
 
 type AssignedTaskRecord = TaskEligibilityConfig & {
@@ -59,11 +60,12 @@ export const buildAssignedTaskEntries = ({
 			const period = getAssignedTaskPeriodBounds(now, task.cadenceIntervalMinutes, timeZone);
 			const pendingUsers = new Map(
 				task.logs
-					.filter(
-						(log) =>
-							log.status === "PENDING" &&
-							(!task.isRecurring || (log.createdAt >= period.periodStart && log.createdAt < period.periodEnd)),
-					)
+					.filter((log) => {
+						const at = getTaskPerformedAt(log);
+						return (
+							log.status === "PENDING" && (!task.isRecurring || (at >= period.periodStart && at < period.periodEnd))
+						);
+					})
 					.map((log) => [log.user.id, log.user.name ?? log.user.email]),
 			);
 
@@ -80,15 +82,16 @@ export const buildAssignedTaskEntries = ({
 					task.cadenceIntervalMinutes,
 					timeZone,
 				);
-				const previousCount = task.logs.filter(
-					(log) => log.createdAt >= previous.periodStart && log.createdAt < previous.periodEnd,
-				).length;
+				const previousCount = task.logs.filter((log) => {
+					const at = getTaskPerformedAt(log);
+					return at >= previous.periodStart && at < previous.periodEnd;
+				}).length;
 				completedLastCycle = previousCount >= Math.max(task.cadenceTarget, 1);
 			}
-			const lastCompletedAt = task.logs.reduce<Date | null>(
-				(latest, log) => (log.createdAt <= now && (!latest || log.createdAt > latest) ? log.createdAt : latest),
-				null,
-			);
+			const lastCompletedAt = task.logs.reduce<Date | null>((latest, log) => {
+				const at = getTaskPerformedAt(log);
+				return at <= now && (!latest || at > latest) ? at : latest;
+			}, null);
 
 			return [
 				{

@@ -115,6 +115,7 @@ export const advanceMonthlyAccount = async (
 					lt: endsAt,
 				},
 			},
+			select: { id: true, revertedAt: true },
 		});
 		for (const log of logs) {
 			await tx.rewardClaimAllocation.create({ data: { grantId: grant.id, logId: log.id, releasedAt: log.revertedAt } });

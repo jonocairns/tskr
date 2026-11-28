@@ -195,7 +195,12 @@ export const materializeTaskOccurrence = async (
 // a worker or late logger can use the same function at its reference instant.
 export const materializeHouseholdTaskOccurrences = async (
 	tx: TransactionClient,
-	{ householdId, at, presetId }: { householdId: string; at: Date; presetId?: string },
+	{
+		householdId,
+		at,
+		presetId,
+		assigneeAt = at,
+	}: { householdId: string; at: Date; presetId?: string; assigneeAt?: Date },
 ) => {
 	const schedules = await tx.taskSchedule.findMany({
 		where: scheduleWhere(householdId, presetId),
@@ -205,7 +210,7 @@ export const materializeHouseholdTaskOccurrences = async (
 	const members = await getTaskAssignmentMembers(tx, householdId);
 	for (const saved of schedules) {
 		// Also refresh moves whose timing puts them outside the canonical positions materialized below.
-		const schedule = await refreshScheduleAssignmentDefaults(tx, saved, at, members);
+		const schedule = await refreshScheduleAssignmentDefaults(tx, saved, assigneeAt, members);
 		for (const [index, version] of schedule.versions.entries()) {
 			const estimate = getTaskSchedulePosition(version, at);
 			const end = schedule.versions[index + 1]?.firstPosition ?? Infinity;
@@ -420,7 +425,7 @@ const getSeriesPreview = async (
 					_count: { select: { logs: true } },
 					logs: {
 						where: { revertedAt: null, status: { in: ["PENDING", "APPROVED"] } },
-						select: { createdAt: true },
+						select: { createdAt: true, performedAt: true },
 						take: 1,
 					},
 				},

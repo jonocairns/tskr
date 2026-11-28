@@ -16,6 +16,7 @@ jest.mock("@/lib/trpc/react", () => ({
 		useUtils: () => ({ logs: { invalidate: jest.fn() } }),
 		logs: { updateStatus: { useMutation: () => ({ mutate: jest.fn() }) } },
 		assignedTasks: {
+			previewLateCompletion: { useQuery: () => ({ isSuccess: false, isFetching: false, error: null }) },
 			complete: {
 				useMutation: (options: typeof mockCompletionOptions) => {
 					mockCompletionOptions = options;

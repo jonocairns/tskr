@@ -1,4 +1,5 @@
 import { Temporal } from "@js-temporal/polyfill";
+import { getTaskPerformedAt, type TaskLogTime } from "@/lib/taskPerformedAt";
 
 import {
 	addDaysInTimeZone,
@@ -14,9 +15,7 @@ import {
 	getTimeZoneDayNumber,
 } from "@/lib/timeZones";
 
-export type AssignedTaskLog = {
-	createdAt: Date;
-};
+export type AssignedTaskLog = TaskLogTime;
 
 export type AssignedTaskConfig = {
 	cadenceTarget: number;
@@ -155,7 +154,10 @@ export const computeAssignedTaskState = ({
 	}
 
 	const { periodStart, periodEnd } = getPeriodBounds(now, intervalMinutes, timeZone);
-	const periodCount = logs.filter((log) => log.createdAt >= periodStart && log.createdAt < periodEnd).length;
+	const periodCount = logs.filter((log) => {
+		const at = getTaskPerformedAt(log);
+		return at >= periodStart && at < periodEnd;
+	}).length;
 
 	if (periodCount >= target) {
 		return { progress: target, isActive: false, nextResetAt: periodEnd };

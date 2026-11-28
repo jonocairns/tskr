@@ -2,6 +2,7 @@ import "server-only";
 
 import type { AssignedTask, PresetTask } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
+import { z } from "zod";
 import { getServerT } from "@/lib/i18nServer";
 import { DURATION_KEYS, type DurationKey, getBucketPoints } from "@/lib/points";
 import type { prisma } from "@/lib/prisma";
@@ -11,14 +12,57 @@ import { getAssignedTaskStatus } from "@/server/assignedTaskState";
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type CompletionPreset = Pick<PresetTask, "id" | "label" | "bucket" | "approvalOverride">;
 
+export const taskCompletionTargetSchema = z.object({
+	id: z.string(),
+	assigneeId: z.string().nullable(),
+	displayAt: z.date().nullable(),
+});
+
+type CompletionTarget = z.infer<typeof taskCompletionTargetSchema> & { occurrenceDate?: string | null };
+
+export const getTaskCompletionTarget = (
+	task: Pick<AssignedTask, "id" | "assignedToId" | "intendedAt" | "dueAt" | "availableAt">,
+) => ({ id: task.id, assigneeId: task.assignedToId, displayAt: task.intendedAt ?? task.dueAt ?? task.availableAt });
+
+export const assertTaskCompletionTarget = (expected: CompletionTarget, actual: CompletionTarget | null) => {
+	if (
+		!actual ||
+		actual.id !== expected.id ||
+		actual.assigneeId !== expected.assigneeId ||
+		actual.displayAt?.getTime() !== expected.displayAt?.getTime() ||
+		actual.occurrenceDate !== expected.occurrenceDate
+	) {
+		throw new TRPCError({ code: "CONFLICT", cause: { appErrorCode: "TASK_OCCURRENCE_CHANGED" } });
+	}
+};
+
+export const getCompletionTime = (performedAt?: Date) => {
+	const submittedAt = new Date();
+	if (performedAt && performedAt >= submittedAt) {
+		throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a time in the past." });
+	}
+	return { submittedAt, performedAt, at: performedAt ?? submittedAt };
+};
+
 export const findTaskCompletionCandidates = (
 	tx: TransactionClient,
-	{ householdId, presetId, at }: { householdId: string; presetId: string; at: Date },
+	{
+		householdId,
+		presetId,
+		at,
+		occurrenceScheduleId,
+	}: {
+		householdId: string;
+		presetId: string;
+		at: Date;
+		occurrenceScheduleId?: string;
+	},
 ) =>
 	tx.assignedTask.findMany({
 		where: {
 			householdId,
 			presetId,
+			occurrenceScheduleId,
 			status: "ACTIVE",
 			archivedAt: null,
 			skippedAt: null,
@@ -43,14 +87,16 @@ export const writePresetCompletion = async (
 		userId,
 		preset,
 		task,
-		at,
+		submittedAt,
+		performedAt,
 		description,
 	}: {
 		householdId: string;
 		userId: string;
 		preset: CompletionPreset;
 		task: Pick<AssignedTask, "id" | "isRecurring" | "cadenceTarget"> | null;
-		at: Date;
+		submittedAt: Date;
+		performedAt?: Date;
 		description?: string;
 	},
 ) => {
@@ -74,7 +120,8 @@ export const writePresetCompletion = async (
 			presetId: preset.id,
 			status,
 			assignedTaskId: task?.id ?? null,
-			createdAt: at,
+			createdAt: submittedAt,
+			performedAt,
 		},
 	});
 	if (task && !task.isRecurring && status === "APPROVED") {

@@ -39,6 +39,8 @@ export const buildTasksHref = (
 	return `/${householdId}/tasks${query ? `?${query}` : ""}`;
 };
 
+export const getTodoTaskAnchor = (taskId: string) => `task-${taskId}`;
+
 export const legacyWeekRedirectHref = (householdId: string, searchParams: TasksSearchParams) => {
 	const params = new URLSearchParams();
 	for (const [key, value] of Object.entries(searchParams)) {

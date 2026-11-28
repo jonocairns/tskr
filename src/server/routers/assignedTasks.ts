@@ -12,25 +12,26 @@ import {
 } from "@/lib/presetInput";
 import { createPresetWithOrdering } from "@/lib/presetTaskOrderManagement";
 import { prisma } from "@/lib/prisma";
+import { performedAtSchema } from "@/lib/taskPerformedAt";
 import { reminderInputSchema } from "@/lib/taskReminders";
 import { taskScheduleIntervalSchema, taskTimingSchema } from "@/lib/taskTiming";
-import { DEFAULT_TIME_ZONE } from "@/lib/timeZones";
+import { resolveAssignedTaskCompletion } from "@/server/assignedTaskCompletion";
 import {
 	assertHouseholdAssignee,
 	createOneOffFromSharedPreset,
 	createPersonalOneOff,
 	requireSharedTaskPreset,
 } from "@/server/assignedTaskCreation";
-import { ensureAssignedTaskCapacity, getAssignedTaskStatus, lockAssignedTask } from "@/server/assignedTaskState";
-import { notifyTaskCompleted, writePresetCompletion } from "@/server/presetCompletion";
-import { occurrenceAssigneeSchema, readTaskRotation, rotationMemberIdsSchema } from "@/server/taskRotations";
+import { getAssignedTaskStatus, lockAssignedTask } from "@/server/assignedTaskState";
 import {
-	previewTaskTiming,
-	readTaskTimingDetails,
-	refreshTaskOccurrenceAssignee,
-	saveTaskTiming,
-	skipTaskOccurrence,
-} from "@/server/taskSchedules";
+	assertTaskCompletionTarget,
+	getTaskCompletionTarget,
+	notifyTaskCompleted,
+	taskCompletionTargetSchema,
+	writePresetCompletion,
+} from "@/server/presetCompletion";
+import { occurrenceAssigneeSchema, readTaskRotation, rotationMemberIdsSchema } from "@/server/taskRotations";
+import { previewTaskTiming, readTaskTimingDetails, saveTaskTiming, skipTaskOccurrence } from "@/server/taskSchedules";
 import { approverProcedure, householdProcedure, router } from "@/server/trpc";
 
 const assignmentFieldsSchema = z.object({
@@ -81,6 +82,17 @@ const completeAssignedTaskSchema = z.object({
 	householdId: z.string().min(1),
 	id: z.string(),
 });
+
+const lateCompletionSchema = completeAssignedTaskSchema.extend({ performedAt: performedAtSchema });
+const completeAtSchema = z.union([
+	completeAssignedTaskSchema.extend({
+		performedAt: z.undefined().optional(),
+		expectedTarget: z.undefined().optional(),
+	}),
+	lateCompletionSchema.extend({
+		expectedTarget: taskCompletionTargetSchema,
+	}),
+]);
 
 const deleteAssignedTaskSchema = z.object({
 	householdId: z.string().min(1),
@@ -322,47 +334,30 @@ export const assignedTasksRouter = router({
 		});
 	}),
 
-	complete: householdProcedure(completeAssignedTaskSchema).mutation(async ({ ctx, input }) => {
+	previewLateCompletion: householdProcedure(lateCompletionSchema).query(async ({ ctx, input }) =>
+		prisma.$transaction(async (tx) => {
+			const { task } = await resolveAssignedTaskCompletion(tx, { ...input, householdId: ctx.household.id });
+			return {
+				...getTaskCompletionTarget(task),
+				assigneeName: task.assignedTo?.name ?? task.assignedTo?.email ?? null,
+			};
+		}),
+	),
+
+	complete: householdProcedure(completeAtSchema).mutation(async ({ ctx, input }) => {
 		const householdId = ctx.household.id;
 		const userId = ctx.session.user.id;
-		const { id } = input;
 
 		const { entry, task } = await prisma.$transaction(async (tx) => {
-			await lockAssignedTask(tx, id, householdId);
-			const selected = await tx.assignedTask.findFirst({
-				where: { id, householdId, archivedAt: null },
-				include: {
-					assignedTo: { select: { name: true, email: true } },
-					household: { select: { timeZone: true } },
-					preset: { select: { id: true, label: true, bucket: true, approvalOverride: true } },
-				},
-			});
-			if (!selected?.preset) {
-				throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
-			}
-			if (selected.status !== "ACTIVE") {
-				throw new TRPCError({ code: "BAD_REQUEST", message: "Task is not active" });
-			}
-
-			// Use the same instant for the eligibility check and the saved completion,
-			// even if the request crosses a household-local cadence boundary.
-			const completedAt = new Date();
-			await ensureAssignedTaskCapacity({
-				tx,
-				task: selected,
-				householdId,
-				at: completedAt,
-				timeZone: selected.household.timeZone ?? DEFAULT_TIME_ZONE,
-			});
-			const assignment = await refreshTaskOccurrenceAssignee(tx, selected, completedAt);
-			const task = assignment ? { ...selected, ...assignment } : selected;
-
+			const { task, time } = await resolveAssignedTaskCompletion(tx, { ...input, householdId });
+			const { expectedTarget } = input;
+			if (expectedTarget) assertTaskCompletionTarget(expectedTarget, getTaskCompletionTarget(task));
 			const entry = await writePresetCompletion(tx, {
 				householdId,
 				userId,
-				preset: selected.preset,
+				preset: task.preset,
 				task,
-				at: completedAt,
+				...time,
 			});
 			return { entry, task };
 		});

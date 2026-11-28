@@ -1,10 +1,11 @@
 "use client";
 
-import { PencilIcon, XIcon } from "lucide-react";
+import { ClockIcon, PencilIcon, XIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 
 import { QUICK_LOG_ANCHOR } from "@/components/PointsSummary";
 import { useTaskActions } from "@/components/task-actions/Context";
+import { LateQuickLogDialog } from "@/components/task-actions/LateQuickLogDialog";
 import { OneOffTaskModal } from "@/components/task-actions/OneOffTaskModal";
 import { PresetActionsManager } from "@/components/task-actions/PresetActionsManager";
 import { TaskConfirmationDialog } from "@/components/task-actions/TaskConfirmationDialog";
@@ -16,11 +17,22 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
 import { useLogMutation } from "@/hooks/useLogMutation";
+import type { DateFormat, TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import type { DurationKey } from "@/lib/points";
 import { cn } from "@/lib/utils";
 
-export const PresetActionsCard = ({ headerAction }: { headerAction?: ReactNode }) => {
+export const PresetActionsCard = ({
+	headerAction,
+	timeZone,
+	dateFormat,
+	timeFormat,
+}: {
+	headerAction?: ReactNode;
+	timeZone: string;
+	dateFormat: DateFormat;
+	timeFormat: TimeFormat;
+}) => {
 	const {
 		householdId,
 		presetOptions,
@@ -35,6 +47,7 @@ export const PresetActionsCard = ({ headerAction }: { headerAction?: ReactNode }
 	const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
 	const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
 	const [oneOffModalOpen, setOneOffModalOpen] = useState(false);
+	const [lateLogOpen, setLateLogOpen] = useState(false);
 	const [searchQuery, setSearchQuery] = useState("");
 	const [isEditMode, setIsEditMode] = useState(false);
 
@@ -67,12 +80,10 @@ export const PresetActionsCard = ({ headerAction }: { headerAction?: ReactNode }
 			: sortedLocalizedPresets;
 
 	const logTask = (taskId: string) =>
-		logPreset(
-			{ presetId: taskId },
-			undefined,
-			() => setLastPressedTaskId(taskId),
-			() => setLastPressedTaskId((current) => (current === taskId ? null : current)),
-		);
+		logPreset({ presetId: taskId }, undefined, {
+			onLogged: () => setLastPressedTaskId(taskId),
+			onUndone: () => setLastPressedTaskId((current) => (current === taskId ? null : current)),
+		});
 
 	const handleTaskClick = (taskId: string) => {
 		if (lastPressedTaskId === taskId) {
@@ -97,7 +108,7 @@ export const PresetActionsCard = ({ headerAction }: { headerAction?: ReactNode }
 		setPendingTaskId(null);
 	};
 
-	const handleLogTimed = async (label: string, bucket: DurationKey): Promise<boolean> => {
+	const handleLogTimed = async (label: string, bucket: DurationKey, performedAt?: Date): Promise<boolean> => {
 		if (label.trim().length < 2) {
 			return false;
 		}
@@ -109,6 +120,7 @@ export const PresetActionsCard = ({ headerAction }: { headerAction?: ReactNode }
 					type: "timed",
 					bucket,
 					description: label.trim(),
+					performedAt,
 				},
 				{
 					onSuccess: () => resolve(true),
@@ -185,7 +197,15 @@ export const PresetActionsCard = ({ headerAction }: { headerAction?: ReactNode }
 						<PresetActionsManager showListHeader={false} />
 					) : (
 						<>
-							<TaskSearchBar searchQuery={searchQuery} onSearchChange={setSearchQuery} />
+							<div className="flex items-center gap-2">
+								<TaskSearchBar searchQuery={searchQuery} onSearchChange={setSearchQuery} />
+								{sortedLocalizedPresets.length ? (
+									<Button type="button" variant="outline" disabled={disabled} onClick={() => setLateLogOpen(true)}>
+										<ClockIcon />
+										{t("Did it earlier")}
+									</Button>
+								) : null}
+							</div>
 							<TaskGrid
 								presetOptions={sortedLocalizedPresets}
 								filteredPresets={filteredPresets}
@@ -203,10 +223,19 @@ export const PresetActionsCard = ({ headerAction }: { headerAction?: ReactNode }
 						open={oneOffModalOpen}
 						onClose={() => setOneOffModalOpen(false)}
 						defaultBucket={defaultBucket}
+						timeZone={timeZone}
 						disabled={disabled || createLogMutation.isPending}
 						isPending={createLogMutation.isPending}
 						onSubmit={handleLogTimed}
 					/>
+					{lateLogOpen ? (
+						<LateQuickLogDialog
+							{...{ householdId, timeZone, dateFormat, timeFormat, disabled }}
+							userId={currentUserId}
+							tasks={sortedLocalizedPresets}
+							onClose={() => setLateLogOpen(false)}
+						/>
+					) : null}
 					<TaskConfirmationDialog
 						open={confirmDialogOpen}
 						onOpenChange={setConfirmDialogOpen}

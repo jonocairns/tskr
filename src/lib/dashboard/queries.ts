@@ -7,6 +7,7 @@ import { applyUserPresetOrdering } from "@/lib/presetTaskOrdering";
 import { getVisiblePresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
 import { getRewardClaimAllowance } from "@/lib/rewardClaimLimits";
+import { taskPerformedAtWhere } from "@/lib/taskPerformedAt";
 import { DEFAULT_TIME_ZONE, getStartOfWeekInTimeZone, getTimeZoneDayNumber } from "@/lib/timeZones";
 import { refreshHouseholdTaskOccurrences } from "@/server/taskSchedules";
 
@@ -17,10 +18,15 @@ const STREAK_LIMIT_DAYS = 365;
 // Full household history is required for cadence eligibility and Manage progress.
 export const getHouseholdAssignedTasks = async (
 	householdId: string,
-	{ now = new Date(), manage = false }: { now?: Date; manage?: boolean } = {},
+	{
+		now = new Date(),
+		manage = false,
+		db,
+	}: { now?: Date; manage?: boolean; db?: Pick<typeof prisma, "assignedTask"> } = {},
 ) => {
-	await refreshHouseholdTaskOccurrences(householdId, now);
-	return prisma.assignedTask.findMany({
+	// Callers that read through a transaction refresh occurrences before opening their snapshot.
+	if (!db) await refreshHouseholdTaskOccurrences(householdId, now);
+	return (db ?? prisma).assignedTask.findMany({
 		where: {
 			householdId,
 			archivedAt: null,
@@ -46,14 +52,19 @@ export const getHouseholdAssignedTasks = async (
 					versions: manage ? { orderBy: { firstPosition: "desc" }, take: 1, select: { rotation: true } } : false,
 				},
 			},
+			reminder: { select: { mode: true } },
 			preset: { select: { id: true, label: true, bucket: true, showInQuickLog: true, createdById: true } },
 			logs: {
 				where: {
 					revertedAt: null,
 					status: { in: [LogStatus.PENDING, LogStatus.APPROVED] },
 				},
-				select: { createdAt: true, status: true, user: { select: { id: true, name: true, email: true } } },
-				orderBy: { createdAt: "asc" },
+				select: {
+					createdAt: true,
+					performedAt: true,
+					status: true,
+					user: { select: { id: true, name: true, email: true } },
+				},
 			},
 		},
 		orderBy: { assignedAt: "desc" },
@@ -223,7 +234,7 @@ export async function getDashboardData(userId: string, householdId: string) {
 			kind: { in: ["PRESET", "TIMED"] },
 			revertedAt: null,
 			status: { in: [LogStatus.PENDING, LogStatus.APPROVED] },
-			createdAt: { gte: getStartOfWeekInTimeZone(now, timeZone) },
+			...taskPerformedAtWhere({ gte: getStartOfWeekInTimeZone(now, timeZone) }),
 		},
 	});
 

@@ -320,6 +320,7 @@ model PointLog {
   revertedAt      DateTime?
   revertedById    String?
   revertedBy      User?           @relation("RevertedBy", fields: [revertedById], references: [id])
+  performedAt     DateTime?
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 
@@ -483,13 +484,25 @@ model TaskReminder {
   openRecipientMemberId String?
 }
 
+enum RecapFrequency {
+  OFF
+  DAILY
+  WEEKLY
+}
+
 model NotificationPreference {
-  membershipId      String          @id
-  membership        HouseholdMember @relation(fields: [membershipId], references: [id], onDelete: Cascade)
-  taskReminders     Boolean         @default(false)
-  householdActivity Boolean         @default(true)
-  quietFrom         String?
-  quietUntil        String?
+  membershipId           String          @id
+  membership             HouseholdMember @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  taskReminders          Boolean         @default(false)
+  householdActivity      Boolean         @default(true)
+  quietFrom              String?
+  quietUntil             String?
+  recapFrequency         RecapFrequency  @default(OFF)
+  recapTime              String          @default("20:00")
+  recapDay               Int             @default(7)
+  recapFollowOpen        Boolean         @default(false)
+  recapTimeZone          String?
+  recapScheduleUpdatedAt DateTime?
 }
 
 enum ScheduledPushStatus {
@@ -507,6 +520,7 @@ model ScheduledPushDelivery {
   membership   HouseholdMember       @relation(fields: [membershipId], references: [id], onDelete: Cascade)
   kind         String
   scheduledAt  DateTime
+  periodKey    String?
   status       ScheduledPushStatus
   attemptedAt  DateTime?
   retryAt      DateTime?
@@ -514,6 +528,7 @@ model ScheduledPushDelivery {
   devices      ScheduledPushDevice[]
 
   @@unique([membershipId, kind, scheduledAt])
+  @@unique([membershipId, kind, periodKey])
   @@index([status, attemptedAt])
 }
 

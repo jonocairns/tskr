@@ -1,12 +1,18 @@
 import "server-only";
 
-import { computeAssignedTaskState, getAssignedTaskPeriodBounds, isAssignedTaskInWindow } from "@/lib/assignedTasks";
+import {
+	computeAssignedTaskState,
+	getAssignedTaskEligibility,
+	getAssignedTaskPeriodBounds,
+	isAssignedTaskInWindow,
+} from "@/lib/assignedTasks";
 import { buildAssignedTaskEntries, getTaskTimingRefreshAt } from "@/lib/dashboard/assigned";
 import { mapPresetSummaries } from "@/lib/dashboard/presets";
 import { getHouseholdAssignedTasks } from "@/lib/dashboard/queries";
 import { applyUserPresetOrdering } from "@/lib/presetTaskOrdering";
 import { getSharedPresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
+import { getRecapTaskLogicalKey, isUntimedRecapTask, TASK_RECAP_KIND } from "@/lib/taskRecaps";
 import { getTaskReminderLogicalKey, TASK_REMINDER_KIND } from "@/lib/taskReminders";
 import { readTaskRotation } from "@/server/taskRotations";
 
@@ -40,10 +46,14 @@ export const getTasksTodoPageData = async ({
 			? prisma.scheduledPushDelivery.findFirst({
 					where: {
 						id: reminderId,
-						kind: TASK_REMINDER_KIND,
+						kind: { in: [TASK_REMINDER_KIND, TASK_RECAP_KIND] },
 						membership: { householdId, userId: actingUserId },
 					},
-					select: { items: { orderBy: { taskId: "asc" }, select: { taskId: true, logicalKey: true } } },
+					select: {
+						kind: true,
+						periodKey: true,
+						items: { orderBy: { taskId: "asc" }, select: { taskId: true, logicalKey: true } },
+					},
 				})
 			: null,
 	]);
@@ -63,22 +73,31 @@ export const getTasksTodoPageData = async ({
 		(_, index) => !selection || (selection[index >> 3] & (1 << (index % 8))) !== 0,
 	);
 	const remindedKeys = new Map(remindedItems?.map(({ taskId, logicalKey }) => [taskId, logicalKey]));
+	const recapPeriod = reminder?.kind === TASK_RECAP_KIND ? reminder.periodKey : null;
 	const remindedEntries = reminder
 		? getEntries(
 				tasks.filter((task) => {
 					const key = remindedKeys.get(task.id);
 					if (!key) return false;
+					if (recapPeriod) {
+						return (
+							(task.assignedToId === null || task.assignedToId === actingUserId) &&
+							isUntimedRecapTask(task) &&
+							getRecapTaskLogicalKey(recapPeriod, task, now, timeZone) === key
+						);
+					}
 					const cycleStart = task.isRecurring
 						? getAssignedTaskPeriodBounds(now, task.cadenceIntervalMinutes, timeZone).periodStart
 						: null;
 					return getTaskReminderLogicalKey(task, cycleStart) === key;
 				}),
-			).filter((entry) => entry.state === "available")
+			).filter((entry) => entry.state === "available" && (!recapPeriod || entry.pendingCompleters.length === 0))
 		: null;
 	const shownInReminder = new Set(remindedEntries?.map((entry) => entry.id));
 	return {
 		entries: getEntries(filtered).filter((entry) => !shownInReminder.has(entry.id)),
 		remindedEntries,
+		isRecap: Boolean(recapPeriod),
 		refreshAt: getTaskTimingRefreshAt(filtered, now),
 		hiddenOwnTasks: tasks
 			.filter(
@@ -87,7 +106,20 @@ export const getTasksTodoPageData = async ({
 					(task.availableAt || task.expiresAt) &&
 					!isAssignedTaskInWindow(task, now),
 			)
-			.map((task) => ({ id: task.id, label: task.preset.label })),
+			.map((task) => ({
+				id: task.id,
+				label: task.preset.label,
+				canLogEarlier: Boolean(
+					task.expiresAt &&
+						task.expiresAt <= now &&
+						getAssignedTaskEligibility({
+							task,
+							logs: task.logs,
+							now: new Date(task.expiresAt.getTime() - 1),
+							timeZone,
+						}).isActive,
+				),
+			})),
 	};
 };
 

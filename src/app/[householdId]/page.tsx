@@ -118,6 +118,7 @@ export default async function DashboardPage({ params }: Props) {
 				presets={presetSummaries}
 				currentUserId={userId}
 				currentUserRole={membership.role}
+				{...{ timeZone, dateFormat, timeFormat }}
 				headerAction={
 					<RewardProgressBadge
 						householdId={householdId}

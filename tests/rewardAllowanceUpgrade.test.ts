@@ -22,6 +22,11 @@ const deploy = () =>
 		[require.resolve("prisma/build/index.js"), "migrate", "deploy", "--config", configPath],
 		{ env: { ...process.env, DATABASE_URL: databaseUrl }, stdio: "pipe" },
 	);
+const readLogs = () =>
+	db.pointLog.findMany({
+		orderBy: { id: "asc" },
+		omit: { performedAt: true },
+	});
 
 beforeAll(() => {
 	mkdirSync(oldMigrations);
@@ -116,7 +121,7 @@ test("a real old-schema SQLite database upgrades without changing rules, availab
 			},
 		],
 	});
-	const beforeLogs = await db.pointLog.findMany({ orderBy: { id: "asc" } });
+	const beforeLogs = await readLogs();
 	const points = await db.pointLog.aggregate({
 		where: { revertedAt: null, status: "APPROVED" },
 		_sum: { points: true },
@@ -133,7 +138,7 @@ test("a real old-schema SQLite database upgrades without changing rules, availab
 	for (const [index, rule] of home.rewardClaimLimits.entries()) {
 		expect(rule).toMatchObject({ ...beforeRules[index], rolloverEnabled: false, archivedAt: null });
 	}
-	expect(await db.pointLog.findMany({ orderBy: { id: "asc" } })).toEqual(beforeLogs);
+	expect(await readLogs()).toEqual(beforeLogs);
 	expect(await getRewardClaimAllowance(db, home, "home", "alice", now)).toMatchObject({
 		remaining: 0,
 		rules: [{ remaining: 0 }, { remaining: 1 }, { remaining: 2 }, { remaining: 1 }, { remaining: 3 }, { remaining: 4 }],
@@ -154,7 +159,7 @@ test("a real old-schema SQLite database upgrades without changing rules, availab
 	// Over-limit historical usage is retained; the first undo still leaves the cap full.
 	await db.$transaction(async (tx) => {
 		await releaseRewardAllocations(tx, { id: "old-1", householdId: "home", userId: "alice" }, now);
-		await tx.pointLog.update({ where: { id: "old-1" }, data: { revertedAt: now } });
+		await tx.pointLog.update({ where: { id: "old-1" }, data: { revertedAt: now }, select: { id: true } });
 	});
 	expect(await getRewardClaimAllowance(db, home, "home", "alice", now)).toMatchObject({ remaining: 0 });
 	const unlimited = await db.household.findUniqueOrThrow({

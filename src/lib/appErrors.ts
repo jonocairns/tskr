@@ -26,6 +26,12 @@ const getTranslatedAppError = (code: AppErrorCode, t: Translator) => {
 	switch (code) {
 		case "INVALID_INPUT":
 			return t("INVALID_INPUT");
+		case "AMBIGUOUS_TASK_OCCURRENCE":
+			return t("Several tasks match this time. Use Did it earlier in Quick log to choose which one to count.");
+		case "TASK_OCCURRENCE_CHANGED":
+			return t("The matching occurrence changed. Refresh the match and review it before completing.");
+		case "TASK_OCCURRENCE_UNAVAILABLE":
+			return t("This task is unavailable at that time. Choose another time or refresh the task list.");
 		case "TASK_TIMING_ORDER":
 			return t("Check the order of the task times.");
 		case "TASK_TIMING_PAST_CUTOFF":

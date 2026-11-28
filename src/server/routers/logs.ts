@@ -11,6 +11,8 @@ import { getVisiblePresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
 import { broadcastPush, isPushConfigured } from "@/lib/push";
 import { releaseRewardAllocations } from "@/lib/rewardMonthlyAllowances";
+import { getTaskPerformedAt, performedAtSchema } from "@/lib/taskPerformedAt";
+import { getTaskScheduleLocal } from "@/lib/taskSchedule";
 import { getTaskUrgency } from "@/lib/taskTiming";
 import { DEFAULT_TIME_ZONE } from "@/lib/timeZones";
 import {
@@ -19,7 +21,15 @@ import {
 	hasAssignedTaskCapacity,
 	lockAssignedTask,
 } from "@/server/assignedTaskState";
-import { findTaskCompletionCandidates, notifyTaskCompleted, writePresetCompletion } from "@/server/presetCompletion";
+import {
+	assertTaskCompletionTarget,
+	findTaskCompletionCandidates,
+	getCompletionTime,
+	getTaskCompletionTarget,
+	notifyTaskCompleted,
+	taskCompletionTargetSchema,
+	writePresetCompletion,
+} from "@/server/presetCompletion";
 import { materializeHouseholdTaskOccurrences } from "@/server/taskSchedules";
 import { householdProcedure, protectedProcedure, router } from "@/server/trpc";
 
@@ -30,10 +40,24 @@ const presetSchema = z
 		presetKey: z.string().min(1).optional(),
 		presetId: z.string().min(1).optional(),
 		description: z.string().max(120).optional(),
+		performedAt: performedAtSchema.optional(),
+		assignedTaskId: z.string().min(1).nullable().optional(),
+		expectedTarget: taskCompletionTargetSchema.extend({ occurrenceDate: z.iso.date().nullable() }).optional(),
 	})
 	.refine((data) => Boolean(data.presetKey) !== Boolean(data.presetId), {
 		message: "Provide presetKey or presetId",
 		path: ["presetKey"],
+	})
+	.refine(
+		(data) => (data.assignedTaskId === undefined && !data.expectedTarget) || Boolean(data.performedAt && data.presetId),
+		{
+			message: "Choosing a task match requires a past time and a Quick log item.",
+			path: ["assignedTaskId"],
+		},
+	)
+	.refine((data) => !data.expectedTarget || data.assignedTaskId === undefined, {
+		message: "Choose one task match.",
+		path: ["expectedTarget"],
 	});
 
 const timedSchema = z.object({
@@ -42,6 +66,7 @@ const timedSchema = z.object({
 	bucket: z.enum(DURATION_KEYS),
 	description: z.string().min(1, "Describe what you did").max(160, "Keep the note short"),
 	durationMinutes: z.number().int().positive().max(120).optional(),
+	performedAt: performedAtSchema.optional(),
 });
 
 const createLogSchema = z.union([presetSchema, timedSchema]);
@@ -56,6 +81,99 @@ const updateLogSchema = z.object({
 	id: z.string(),
 	action: z.enum(["approve", "reject", "resubmit", "revert"]),
 });
+
+const lateQuickLogSchema = z.object({
+	householdId: z.string().min(1),
+	presetId: z.string().min(1),
+	performedAt: performedAtSchema,
+});
+
+type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+const getQuickLogPreset = async (tx: TransactionClient, householdId: string, userId: string, presetId: string) => {
+	const preset = await tx.presetTask.findFirst({
+		where: { id: presetId, ...getVisiblePresetWhere(householdId, userId) },
+	});
+	if (!preset || !DURATION_KEYS.includes(preset.bucket as DurationKey)) {
+		throw new TRPCError({ code: "BAD_REQUEST", message: "Unknown quick log task" });
+	}
+	return preset;
+};
+
+const getQuickLogMatches = async (
+	tx: TransactionClient,
+	{
+		householdId,
+		userId,
+		presetId,
+		at,
+		assigneeAt,
+		late,
+		assignedTaskId,
+	}: {
+		householdId: string;
+		userId: string;
+		presetId: string;
+		at: Date;
+		assigneeAt: Date;
+		late: boolean;
+		assignedTaskId?: string;
+	},
+) => {
+	const scope = { householdId, presetId, at };
+	await materializeHouseholdTaskOccurrences(tx, { ...scope, assigneeAt });
+	const candidates = await findTaskCompletionCandidates(tx, scope);
+	const priority = (task: (typeof candidates)[number]) =>
+		task.assignedToId === userId ? 0 : task.assignedToId === null ? 1 : 2;
+	candidates.sort((a, b) => priority(a) - priority(b) || getTaskUrgency(a) - getTaskUrgency(b));
+	const matches: typeof candidates = [];
+	for (const task of candidates) {
+		if (assignedTaskId && assignedTaskId !== task.id) continue;
+		if (
+			await hasAssignedTaskCapacity({
+				tx,
+				task,
+				householdId,
+				at,
+				timeZone: task.household.timeZone ?? DEFAULT_TIME_ZONE,
+			})
+		) {
+			matches.push(task);
+			if (!late || assignedTaskId) break;
+		}
+	}
+	return matches;
+};
+
+const needsMatchChoice = (matches: Awaited<ReturnType<typeof getQuickLogMatches>>) =>
+	matches.length > 1 && matches.some((task) => task.occurrenceScheduleId);
+
+const describeQuickLogMatches = async (
+	tx: TransactionClient,
+	matches: Awaited<ReturnType<typeof getQuickLogMatches>>,
+) => {
+	const scheduleIds = [...new Set(matches.flatMap((task) => task.occurrenceScheduleId ?? []))];
+	const versions = scheduleIds.length
+		? await tx.taskScheduleVersion.findMany({
+				where: { scheduleId: { in: scheduleIds } },
+				orderBy: { firstPosition: "desc" },
+			})
+		: [];
+	return matches.map((task) => {
+		const position = task.schedulePosition;
+		const version =
+			position == null
+				? undefined
+				: versions.find(
+						(candidate) => candidate.scheduleId === task.occurrenceScheduleId && candidate.firstPosition <= position,
+					);
+		return {
+			...getTaskCompletionTarget(task),
+			assigneeName: task.assignedTo?.name ?? task.assignedTo?.email ?? null,
+			occurrenceDate: version && position != null ? getTaskScheduleLocal(version, position).show.slice(0, 10) : null,
+		};
+	});
+};
 
 export const logsRouter = router({
 	getHistory: householdProcedure(historyQuerySchema).query(async ({ ctx, input }) => {
@@ -79,6 +197,30 @@ export const logsRouter = router({
 			entries: buildAuditEntries(trimmedLogs),
 			hasMore,
 		};
+	}),
+
+	lateQuickLogMatches: householdProcedure(lateQuickLogSchema).query(async ({ ctx, input }) => {
+		const { id: householdId } = ctx.household;
+		const userId = ctx.session.user.id;
+		return prisma.$transaction(async (tx) => {
+			await lockAssignedTask(tx, "", householdId);
+			const { at, submittedAt } = getCompletionTime(input.performedAt);
+			const preset = await getQuickLogPreset(tx, householdId, userId, input.presetId);
+			const matches = preset.isShared
+				? await getQuickLogMatches(tx, {
+						householdId,
+						userId,
+						presetId: preset.id,
+						at,
+						assigneeAt: submittedAt,
+						late: true,
+					})
+				: [];
+			return {
+				chooseMatch: needsMatchChoice(matches),
+				matches: await describeQuickLogMatches(tx, matches),
+			};
+		});
 	}),
 
 	create: householdProcedure(createLogSchema).mutation(async ({ ctx, input }) => {
@@ -139,7 +281,10 @@ export const logsRouter = router({
 		};
 
 		const createEntry = async (data: Prisma.PointLogUncheckedCreateInput) => {
-			const entry = await prisma.pointLog.create({ data });
+			const { submittedAt, performedAt } = getCompletionTime(input.performedAt);
+			const entry = await prisma.pointLog.create({
+				data: { ...data, performedAt, ...(performedAt ? { createdAt: submittedAt } : {}) },
+			});
 			await notifyTask(entry.description, entry.points);
 			const totalPoints = await getTotalPoints();
 
@@ -148,43 +293,42 @@ export const logsRouter = router({
 
 		try {
 			if (input.type === "preset") {
-				if (input.presetId) {
+				const { presetId, expectedTarget } = input;
+				const assignedTaskId = expectedTarget?.id ?? input.assignedTaskId;
+				if (presetId) {
 					const result = await prisma.$transaction(async (tx) => {
 						await lockAssignedTask(tx, "", householdId);
-						const preset = await tx.presetTask.findFirst({
-							where: { id: input.presetId, ...getVisiblePresetWhere(householdId, userId) },
-						});
-						if (!preset || !DURATION_KEYS.includes(preset.bucket as DurationKey)) {
-							throw new TRPCError({ code: "BAD_REQUEST", message: "Unknown quick log task" });
+						const preset = await getQuickLogPreset(tx, householdId, userId, presetId);
+						const time = getCompletionTime(input.performedAt);
+						const matches =
+							preset.isShared && assignedTaskId !== null
+								? await getQuickLogMatches(tx, {
+										householdId,
+										userId,
+										presetId,
+										at: time.at,
+										assigneeAt: time.submittedAt,
+										late: Boolean(time.performedAt),
+										assignedTaskId,
+									})
+								: [];
+						const target = matches[0] ?? null;
+						if (expectedTarget) {
+							const [currentMatch] = await describeQuickLogMatches(tx, matches);
+							assertTaskCompletionTarget(expectedTarget, currentMatch ?? null);
 						}
-						const at = new Date();
-						const scope = { householdId, presetId: preset.id, at };
-						if (preset.isShared) await materializeHouseholdTaskOccurrences(tx, scope);
-						const candidates = preset.isShared ? await findTaskCompletionCandidates(tx, scope) : [];
-						const priority = (task: (typeof candidates)[number]) =>
-							task.assignedToId === userId ? 0 : task.assignedToId === null ? 1 : 2;
-						candidates.sort((a, b) => priority(a) - priority(b) || getTaskUrgency(a) - getTaskUrgency(b));
-						let target: (typeof candidates)[number] | null = null;
-						for (const task of candidates) {
-							if (
-								await hasAssignedTaskCapacity({
-									tx,
-									task,
-									householdId,
-									at,
-									timeZone: task.household.timeZone ?? DEFAULT_TIME_ZONE,
-								})
-							) {
-								target = task;
-								break;
-							}
+						if (assignedTaskId && !target) {
+							throw new TRPCError({ code: "BAD_REQUEST", message: "That task is no longer an available match." });
+						}
+						if (needsMatchChoice(matches)) {
+							throw new TRPCError({ code: "BAD_REQUEST", message: "Choose which task to count this towards." });
 						}
 						const entry = await writePresetCompletion(tx, {
 							householdId,
 							userId,
 							preset,
 							task: target,
-							at,
+							...time,
 							description: input.description,
 						});
 						return {
@@ -277,6 +421,7 @@ export const logsRouter = router({
 					kind: true,
 					assignedTaskId: true,
 					createdAt: true,
+					performedAt: true,
 					household: { select: { members: { where: { userId }, select: { role: true } } } },
 				},
 			});
@@ -357,7 +502,7 @@ export const logsRouter = router({
 						task,
 						householdId: log.householdId,
 						// Resubmitting preserves the original completion's cadence window.
-						at: log.createdAt,
+						at: getTaskPerformedAt(log),
 						resubmitting: true,
 						timeZone: task.household.timeZone ?? DEFAULT_TIME_ZONE,
 					});

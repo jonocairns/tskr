@@ -1,0 +1,1 @@
+ALTER TABLE "PointLog" ADD COLUMN "performedAt" DATETIME;
