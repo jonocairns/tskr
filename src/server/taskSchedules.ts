@@ -43,6 +43,7 @@ import {
 	resolveTaskOccurrenceAssignee,
 	updateTaskOccurrenceAssignee,
 } from "@/server/taskRotations";
+import { timingError } from "@/server/taskTimingErrors";
 
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type Schedule = {
@@ -252,15 +253,13 @@ export const refreshHouseholdTaskOccurrences = async (householdId: string, at: D
 	});
 };
 
-const badTiming = (message: string) => new TRPCError({ code: "BAD_REQUEST", message });
-
 const assertTimingOrder = (timing: ReturnType<typeof resolveTaskTiming>) => {
-	if (!isValidTaskTiming(timing)) throw badTiming("Check the order of the task times.");
+	if (!isValidTaskTiming(timing)) throw timingError("TASK_TIMING_ORDER", "Check the order of the task times.");
 };
 
 const buildTemplate = (timing: TaskTimingInput, interval: number, position: number, timeZone: string) => {
 	const opensLocal = getDefaultScheduleOpening(timing);
-	if (!opensLocal) throw badTiming("Add a time to start the calendar schedule.");
+	if (!opensLocal) throw timingError("TASK_TIMING_NEEDS_TIME", "Add a time to start the calendar schedule.");
 	// Check wall-clock order even when multiple invalid local times resolve to the same first instant after a gap.
 	assertTimingOrder(resolveTaskTiming({ ...timing, show: opensLocal }, "UTC"));
 	const opens = Temporal.PlainDateTime.from(opensLocal);
@@ -272,7 +271,7 @@ const buildTemplate = (timing: TaskTimingInput, interval: number, position: numb
 	const end = opens.add({ days: shortestDays });
 	for (const value of [timing.at, timing.by, timing.expires]) {
 		if (value && Temporal.PlainDateTime.compare(value, end) > 0) {
-			throw badTiming("Keep the task times within one repeat interval.");
+			throw timingError("TASK_TIMING_OUTSIDE_INTERVAL", "Keep the task times within one repeat interval.");
 		}
 	}
 	return {
@@ -354,7 +353,7 @@ const getNextSeriesPosition = <Version extends TaskScheduleTemplate>(versions: V
 		const position = Math.max(version.firstPosition, getTaskSchedulePosition(version, now) + 1);
 		if (position < (versions[index + 1]?.firstPosition ?? Infinity)) return { version, position };
 	}
-	throw badTiming("There is no upcoming occurrence to edit.");
+	throw timingError("TASK_TIMING_NO_UPCOMING", "There is no upcoming occurrence to edit.");
 };
 
 const getEditableOccurrence = async (
@@ -689,7 +688,8 @@ const preserveSeriesAnchor = (template: TaskScheduleTemplate, version: TaskSched
 const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => {
 	const { task, schedule, timeZone, actor } = context;
 	if (edit.scope === "flexible") {
-		if (!task.isRecurring || schedule || task.status !== "ACTIVE") throw badTiming("This task has no flexible cycle.");
+		if (!task.isRecurring || schedule || task.status !== "ACTIVE")
+			throw timingError("TASK_TIMING_UNAVAILABLE", "This task has no flexible cycle.");
 		return { scope: edit.scope, timing: getOccurrenceTiming(task), timeZone };
 	}
 	if (edit.scope === "occurrence") {
@@ -700,7 +700,7 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 			task.status !== "ACTIVE" ||
 			task.completionRepeatFromId
 		) {
-			throw badTiming("This task cannot be rescheduled.");
+			throw timingError("TASK_TIMING_LOCKED", "This task cannot be rescheduled.");
 		}
 		const position = task.schedulePosition ?? 0;
 		const version = schedule && getVersion(schedule.versions, position);
@@ -709,7 +709,7 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 		const changesDetailsOnly =
 			unchangedTiming && (edit.reminder !== undefined || edit.occurrenceAssignee !== undefined);
 		if ((!context.canEditTiming || task._count.logs) && !changesDetailsOnly) {
-			throw badTiming("This task cannot be rescheduled.");
+			throw timingError("TASK_TIMING_LOCKED", "This task cannot be rescheduled.");
 		}
 		if (unchangedTiming) {
 			return { scope: edit.scope, timing: getOccurrenceTiming(task), timeZone: zone };
@@ -719,9 +719,9 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 			assertTimingOrder(timing);
 			return { scope: edit.scope, timing, timeZone };
 		}
-		if (!version) throw badTiming("This occurrence has no schedule.");
+		if (!version) throw timingError("TASK_TIMING_UNAVAILABLE", "This occurrence has no schedule.");
 		const opens = getDefaultScheduleOpening(edit.timing);
-		if (!opens) throw badTiming("Add a time for this occurrence.");
+		if (!opens) throw timingError("TASK_TIMING_NEEDS_TIME", "Add a time for this occurrence.");
 		const timing = resolveTaskTiming({ ...edit.timing, show: opens }, version.timeZone);
 		assertTimingOrder(timing);
 		if (!timing.expiresAt) {
@@ -747,14 +747,16 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 
 	if (!actor.canManage) throw new TRPCError({ code: "FORBIDDEN", message: "Only approvers can manage a series" });
 	if (task.repeatAfterCompletion || task.completionRepeatFromId)
-		throw badTiming("This task follows completion-based timing.");
+		throw timingError("TASK_TIMING_UNAVAILABLE", "This task follows completion-based timing.");
 	const interval = edit.interval;
 	if (!interval || !TASK_SCHEDULE_INTERVALS.some((supported) => interval === supported)) {
-		throw badTiming("Choose a repeat interval.");
+		throw timingError("TASK_TIMING_INTERVAL_REQUIRED", "Choose a repeat interval.");
 	}
-	if (!schedule && task.status !== "ACTIVE") throw badTiming("This task cannot be scheduled.");
+	if (!schedule && task.status !== "ACTIVE")
+		throw timingError("TASK_TIMING_UNAVAILABLE", "This task cannot be scheduled.");
 	const next = schedule ? getNextSeriesPosition(schedule.versions, now) : null;
-	if (next && edit.position !== next.position) throw badTiming("The next occurrence changed. Reopen task details.");
+	if (next && edit.position !== next.position)
+		throw timingError("TASK_TIMING_SERIES_CHANGED", "The next occurrence changed. Reopen task details.");
 	const position = next?.position ?? 0;
 	const zone = next?.version.timeZone ?? timeZone;
 	const opening = getDefaultScheduleOpening(edit.timing);
@@ -791,7 +793,8 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 	}
 	const timing = getTaskScheduleTiming(template, template.firstPosition);
 	assertTimingOrder(timing);
-	if (next && timing.availableAt && timing.availableAt < now) throw badTiming("Choose a future time for the series.");
+	if (next && timing.availableAt && timing.availableAt < now)
+		throw timingError("TASK_TIMING_PAST", "Choose a future time for the series.");
 	return { scope: edit.scope, template, timeZone: zone };
 };
 
@@ -884,7 +887,7 @@ const getTimingEditPreview = async (
 					following: null,
 				};
 	if (edit.reminder?.mode === "DEADLINE" && !(result.timing?.dueAt || result.following?.dueAt)) {
-		throw badTiming("Add a deadline before setting a reminder before it.");
+		throw timingError("TASK_TIMING_REMINDER_NEEDS_DEADLINE", "Add a deadline before setting a reminder before it.");
 	}
 	return { plan, result: { scope: plan.scope, timeZone: plan.timeZone, ...result }, write, reassignedToId, series };
 };
@@ -902,7 +905,7 @@ const resolveOccurrenceReassignment = async (
 	const position = task.schedulePosition;
 	const version = schedule && position != null ? getVersion(schedule.versions, position) : null;
 	if (!schedule || !version || position == null || !canReassignOccurrence(task, now)) {
-		throw badTiming("This occurrence cannot be reassigned.");
+		throw timingError("TASK_TIMING_NOT_REASSIGNABLE", "This occurrence cannot be reassigned.");
 	}
 	const members = await getApproverAssignmentMembers(db, task.householdId, actor.userId);
 	if (override?.memberId) assertTaskAssignmentMembers(members, [override.memberId]);
@@ -1037,7 +1040,7 @@ export const skipTaskOccurrence = async ({ householdId, id, actor }: Omit<Timing
 		await lockAssignedTask(tx, id, householdId);
 		const { task } = await getTimingContext(tx, householdId, id, actor);
 		if (!task.occurrenceScheduleId || task.skippedAt || task._count.logs) {
-			throw badTiming("This occurrence cannot be skipped.");
+			throw timingError("TASK_TIMING_NOT_SKIPPABLE", "This occurrence cannot be skipped.");
 		}
 		await tx.assignedTask.update({ where: { id }, data: { skippedAt: new Date() } });
 		return { ok: true };

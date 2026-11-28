@@ -1,11 +1,11 @@
 import "server-only";
 
 import type { TaskReminder } from "@prisma/client";
-import { TRPCError } from "@trpc/server";
 import { getAssignedTaskPeriodBounds } from "@/lib/assignedTasks";
 import type { prisma } from "@/lib/prisma";
 import { getTaskReminderTiming, type ReminderInput } from "@/lib/taskReminders";
 import { resolveTaskLocal, toTaskLocal } from "@/lib/taskTiming";
+import { timingError } from "@/server/taskTimingErrors";
 
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
@@ -59,19 +59,19 @@ export const resolveReminderInput = ({
 	if (!input) return { effective, write: undefined };
 	if (input.mode === "INHERIT") {
 		if (!canInherit) {
-			throw new TRPCError({ code: "BAD_REQUEST", message: "Only an occurrence can use a series reminder." });
+			throw timingError("TASK_TIMING_UNAVAILABLE", "Only an occurrence can use a series reminder.");
 		}
 		return { effective: inherited, write: null };
 	}
 	if ((input.mode === "CYCLE" && scope !== "flexible") || (input.mode === "EXPLICIT" && scope === "series")) {
-		throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a reminder for this task's timing." });
+		throw timingError("TASK_TIMING_UNAVAILABLE", "Choose a reminder for this task's timing.");
 	}
 	const recipient = "openRecipientMemberId" in input ? (input.openRecipientMemberId ?? null) : null;
 	if (
 		input.mode !== "OFF" &&
 		((!assignedToId && !recipient) || (recipient && !members.some((member) => member.id === recipient)))
 	) {
-		throw new TRPCError({ code: "BAD_REQUEST", message: "Choose a current household member for this reminder." });
+		throw timingError("TASK_TIMING_REMINDER_NEEDS_RECIPIENT", "Choose a current household member for this reminder.");
 	}
 	const rule = {
 		mode: input.mode,

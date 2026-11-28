@@ -10,6 +10,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/Popover";
 import { useRelativeWhen } from "@/hooks/useRelativeWhen";
+import { isTaskTimingErrorCode } from "@/lib/appErrorCodes";
+import { getAppErrorCode, getErrorMessage } from "@/lib/appErrors";
 import { formatCadenceInterval } from "@/lib/assignedTasksCadence";
 import type { DateFormat, TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
@@ -20,13 +22,7 @@ import {
 	type TaskTimingInput,
 	taskTimingSchema,
 } from "@/lib/taskTiming";
-import {
-	createLatestRunner,
-	foldDefaultOpening,
-	hasMoreTiming,
-	isDraftRejection,
-	withDefaultOpening,
-} from "@/lib/taskTimingForm";
+import { createLatestRunner, foldDefaultOpening, hasMoreTiming, withDefaultOpening } from "@/lib/taskTimingForm";
 import { trpc } from "@/lib/trpc/react";
 import type { AppRouter } from "@/server/routers/_app";
 
@@ -144,7 +140,7 @@ const CompletionRepeatForm = ({
 			) : null}
 			{save.error ? (
 				<p className="text-sm text-destructive" role="alert">
-					{save.error.message}
+					{getErrorMessage(save.error, t)}
 				</p>
 			) : null}
 		</form>
@@ -222,7 +218,14 @@ const TimingForm = ({
 	const [values, setValues] = useState(shown);
 	const [moreOpen, setMoreOpen] = useState(hasMoreTiming(shown));
 	// One occurrence keeps its stored opening while the field stays empty; a series follows its At or By date.
-	const keptOpening = scope === "occurrence" && shown.show === null ? local.show : null;
+	const keptOpening =
+		scope === "occurrence" && shown.show === null && local.show
+			? {
+					local: local.show,
+					timeZone: zone,
+					cutoff: local.expires === null ? (occurrence?.timing.expiresAt ?? null) : null,
+				}
+			: null;
 	const canEditTiming = series || occurrence?.canEdit;
 	const canReassign = scope === "occurrence" && occurrence?.assignment?.canReassign;
 	const canEditReminder = series || flexible || occurrence?.canSetReminder;
@@ -248,7 +251,7 @@ const TimingForm = ({
 		? null
 		: !scheduled
 			? t("Shows on To do straight away.")
-			: keptOpening && emptyShow === keptOpening && occurrence?.timing.availableAt
+			: keptOpening && emptyShow === keptOpening.local && occurrence?.timing.availableAt
 				? t("Shows {{when}}, as it does now.", { when: when(occurrence.timing.availableAt) })
 				: t("Shows from midnight on the day of its At or By time.");
 	const expiresHint = values.expires
@@ -313,18 +316,16 @@ const TimingForm = ({
 				const preview = await utils.assignedTasks.previewTiming.fetch(input, { retry: false, staleTime: 0 });
 				return { preview, error: null };
 			} catch (error) {
-				if (isDraftRejection(error)) {
-					// The note under By already asks for a time.
-					const { show, at, by } = input.timing;
-					const needsTime = scheduled && !show && !at && !by;
-					return { preview: null, error: needsTime || !(error instanceof Error) ? null : error.message };
+				const code = getAppErrorCode(error);
+				// The note under By already asks for a time.
+				const { show, at, by } = input.timing;
+				if (code === "TASK_TIMING_NEEDS_TIME" && scheduled && !show && !at && !by) {
+					return { preview: null, error: null };
 				}
-				const message = error instanceof Error && "data" in error && error.data ? error.message : null;
+				// Only the timing reasons have copy that explains the draft; anything else gets a plain notice.
 				return {
 					preview: null,
-					error: message
-						? t("Couldn't update the summary: {{message}}", { message })
-						: t("Couldn't update the summary."),
+					error: isTaskTimingErrorCode(code) ? getErrorMessage(error, t, code) : t("Couldn't update the summary."),
 				};
 			}
 		};
@@ -353,8 +354,8 @@ const TimingForm = ({
 		previewRunner.cancel();
 		setPreviewStale(false);
 	};
-	const failed = (error: { message: string }) => {
-		setError(error.message);
+	const failed = (error: unknown) => {
+		setError(getErrorMessage(error, t));
 		// A rejected time can sit in a section the member has folded away.
 		if (hasMoreTiming(values)) setMoreOpen(true);
 		schedulePreview();
@@ -378,6 +379,11 @@ const TimingForm = ({
 		const input = readInput(event.currentTarget);
 		if (!input) {
 			setError(t("Check the reminder time and recipient."));
+			return;
+		}
+		// A year still being typed is a complete value the server would reject without a readable reason.
+		if (!taskTimingSchema.safeParse(input.timing).success) {
+			setError(t("Check the year in each date and time."));
 			return;
 		}
 		cancelPreview();
@@ -650,7 +656,7 @@ export const TaskTimingDetails = (props: Props) => {
 				<h3 className="font-semibold">{label}</h3>
 				{details.isError ? (
 					<p className="text-sm text-destructive" role="alert">
-						{details.error.message}
+						{getErrorMessage(details.error, t)}
 					</p>
 				) : details.data && !details.isFetching ? (
 					<TimingEditor {...props} details={details.data} onSaved={handleSaved} />

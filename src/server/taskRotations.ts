@@ -4,6 +4,7 @@ import type { AssignedTask, TaskScheduleVersion } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import type { prisma } from "@/lib/prisma";
+import { timingError } from "@/server/taskTimingErrors";
 
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
@@ -48,7 +49,7 @@ export const getApproverAssignmentMembers = async (
 
 export const assertTaskAssignmentMembers = (members: Members, ids: string[]) => {
 	if (ids.some((id) => !members.some((member) => member.id === id))) {
-		throw new TRPCError({ code: "BAD_REQUEST", message: "Choose current household members." });
+		throw timingError("TASK_TIMING_MEMBERS", "Choose current household members.");
 	}
 };
 

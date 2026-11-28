@@ -1,8 +1,9 @@
+import { Temporal } from "@js-temporal/polyfill";
 import {
 	createLatestRunner,
 	foldDefaultOpening,
 	hasMoreTiming,
-	isDraftRejection,
+	type KeptOpening,
 	withDefaultOpening,
 } from "@/lib/taskTimingForm";
 
@@ -50,39 +51,64 @@ describe("default opening", () => {
 		expect(withDefaultOpening({ show: null, at: null, by: null, expires: null }, true).show).toBeNull();
 	});
 
-	it("keeps an occurrence's opening when its deadline moves later", () => {
-		const kept = byOnly.show;
-		expect(withDefaultOpening({ ...byOnly, show: null }, true, kept)).toEqual(byOnly);
-		expect(withDefaultOpening({ ...byOnly, show: null, by: "2026-01-08T09:00" }, true, kept).show).toBe(kept);
-		expect(withDefaultOpening({ ...byOnly, show: null, at: "2026-01-07T00:00" }, true, kept).show).toBe(kept);
-	});
+	describe("for one occurrence", () => {
+		const timeZone = "Pacific/Auckland";
+		const instant = (local: string) => new Date(Temporal.ZonedDateTime.from(`${local}[${timeZone}]`).epochMilliseconds);
+		// A daily occurrence due at 18:00 that closes when the next one opens.
+		const daily = { show: null, at: null, by: "2026-12-01T18:00", expires: null };
+		const dailyKept: KeptOpening = { local: "2026-12-01T00:00", timeZone, cutoff: instant("2026-12-02T00:00") };
+		const resolve = (timing: typeof daily | Record<keyof typeof daily, string | null>, kept = dailyKept) =>
+			withDefaultOpening(timing, true, kept).show;
 
-	it("moves an occurrence's opening only when it would come after the new time", () => {
-		const kept = byOnly.show;
-		expect(withDefaultOpening({ ...byOnly, show: null, by: "2026-01-06T09:00" }, true, kept).show).toBe(
-			"2026-01-06T00:00",
-		);
-		expect(
-			withDefaultOpening({ show: null, at: "2026-01-05T18:00", by: "2026-01-08T09:00", expires: null }, true, kept)
-				.show,
-		).toBe("2026-01-05T00:00");
-		// Removing the deadline leaves the opening it already had.
-		expect(withDefaultOpening({ show: null, at: null, by: null, expires: null }, true, kept).show).toBe(kept);
-		expect(withDefaultOpening({ ...byOnly, show: "2026-01-06T18:00" }, true, kept).show).toBe("2026-01-06T18:00");
+		it("keeps the opening when untouched or when the deadline moves later the same day", () => {
+			expect(resolve(daily)).toBe(dailyKept.local);
+			expect(resolve({ ...daily, by: "2026-12-01T22:00" })).toBe(dailyKept.local);
+			expect(resolve({ ...daily, at: "2026-12-01T00:00" })).toBe(dailyKept.local);
+			// Removing the deadline leaves the opening it already had.
+			expect(resolve({ ...daily, by: null })).toBe(dailyKept.local);
+		});
+
+		it("moves a daily occurrence to tomorrow along with its opening", () => {
+			expect(resolve({ ...daily, by: "2026-12-02T18:00" })).toBe("2026-12-02T00:00");
+		});
+
+		it("matches the server at the cutoff: By may meet it, At must come before it", () => {
+			expect(resolve({ ...daily, by: "2026-12-02T00:00" })).toBe(dailyKept.local);
+			expect(resolve({ ...daily, by: "2026-12-02T00:01" })).toBe("2026-12-02T00:00");
+			expect(resolve({ ...daily, by: null, at: "2026-12-01T23:59" })).toBe(dailyKept.local);
+			expect(resolve({ ...daily, by: null, at: "2026-12-02T00:00" })).toBe("2026-12-02T00:00");
+		});
+
+		it("moves a weekly occurrence's opening only once the deadline passes the next opening", () => {
+			const weekly = { local: "2026-12-01T00:00", timeZone, cutoff: instant("2026-12-08T00:00") };
+			expect(resolve({ ...daily, by: "2026-12-03T09:00" }, weekly)).toBe(weekly.local);
+			expect(resolve({ ...daily, by: "2026-12-08T09:00" }, weekly)).toBe("2026-12-08T00:00");
+			expect(resolve({ ...daily, by: "2026-12-10T09:00" }, weekly)).toBe("2026-12-10T00:00");
+		});
+
+		it("moves the opening when it would come after the new time", () => {
+			expect(resolve({ ...daily, by: "2026-11-30T09:00" })).toBe("2026-11-30T00:00");
+			expect(resolve({ ...daily, at: "2026-11-29T18:00", by: "2026-12-01T09:00" })).toBe("2026-11-29T00:00");
+		});
+
+		it("keeps the opening under a cutoff the member entered", () => {
+			expect(resolve({ ...daily, by: "2026-12-02T18:00", expires: "2026-12-03T00:00" })).toBe(dailyKept.local);
+		});
+
+		it("allows a day when clearing a chosen cutoff leaves the new one to the server", () => {
+			const unknown = { ...dailyKept, cutoff: null };
+			expect(resolve({ ...daily, by: "2026-12-02T00:00" }, unknown)).toBe(dailyKept.local);
+			expect(resolve({ ...daily, by: "2026-12-02T09:00" }, unknown)).toBe("2026-12-02T00:00");
+		});
+
+		it("leaves a chosen visibility time alone", () => {
+			expect(resolve({ ...daily, show: "2026-11-30T18:00", by: "2026-12-02T18:00" })).toBe("2026-11-30T18:00");
+		});
 	});
 
 	it("leaves a one-off's midnight visibility as entered", () => {
 		expect(foldDefaultOpening(byOnly, false)).toBe(byOnly);
 		expect(withDefaultOpening({ ...byOnly, show: null }, false).show).toBeNull();
-	});
-});
-
-describe("isDraftRejection", () => {
-	it("treats only a bad request as an unfinished draft", () => {
-		expect(isDraftRejection(Object.assign(new Error("Add a time"), { data: { code: "BAD_REQUEST" } }))).toBe(true);
-		expect(isDraftRejection(Object.assign(new Error("Task not found"), { data: { code: "NOT_FOUND" } }))).toBe(false);
-		expect(isDraftRejection(new TypeError("Failed to fetch"))).toBe(false);
-		expect(isDraftRejection(null)).toBe(false);
 	});
 });
 

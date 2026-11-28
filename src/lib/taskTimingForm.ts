@@ -1,5 +1,6 @@
+import { Temporal } from "@js-temporal/polyfill";
 import { getDefaultScheduleOpening } from "@/lib/taskSchedule";
-import type { TaskTimingInput } from "@/lib/taskTiming";
+import { resolveTaskLocal, type TaskTimingInput } from "@/lib/taskTiming";
 
 type MoreTiming = Partial<Record<"at" | "show" | "expires", TaskTimingInput["at"]>>;
 
@@ -13,23 +14,31 @@ export const foldDefaultOpening = (local: TaskTimingInput, scheduled: boolean) =
 		? { ...local, show: null }
 		: local;
 
-// An empty visibility field on calendar work resolves to the opening the server would derive. One occurrence keeps
-// the opening it already has (`keptOpening`), so moving its deadline does not hide open work or shift its cutoff. That
-// opening gives way to the default only once it would fall after the new At or By time.
-export const withDefaultOpening = (timing: TaskTimingInput, scheduled: boolean, keptOpening: string | null = null) => {
-	if (!scheduled || timing.show) return timing;
-	const { at, by } = timing;
-	// Local date-times in one format compare in time order.
-	const keeps = keptOpening && !(at && keptOpening > at) && !(by && keptOpening > by);
-	return { ...timing, show: keeps ? keptOpening : getDefaultScheduleOpening(timing) };
+// The opening one occurrence already has. `cutoff` is the default cutoff the server keeps with that opening, or null
+// when the stored cutoff was chosen by the member and clearing it lets the server work out a new one.
+export type KeptOpening = { local: string; timeZone: string; cutoff: Date | null };
+
+// Mirrors the order checks the server applies when the opening is unchanged (`isValidTaskTiming`).
+const keepsOpening = ({ at, by, expires }: TaskTimingInput, { local, timeZone, cutoff }: KeptOpening) => {
+	const resolve = (value: string | Temporal.PlainDateTime) => resolveTaskLocal(value, timeZone).getTime();
+	const opens = resolve(local);
+	const planned = at ? resolve(at) : null;
+	const due = by ? resolve(by) : null;
+	if ((planned !== null && opens > planned) || (due !== null && opens > due)) return false;
+	// A cutoff the member entered replaces the stored one.
+	if (expires) return true;
+	// Every repeat lasts at least a day, so a new default cutoff is never earlier than that.
+	const closes = cutoff?.getTime() ?? resolve(Temporal.PlainDateTime.from(local).add({ days: 1 }));
+	return !(planned !== null && planned >= closes) && !(due !== null && due > closes);
 };
 
-// The server rejects a draft it cannot resolve as a bad request, with a message written for the member.
-export const isDraftRejection = (error: unknown) =>
-	typeof error === "object" &&
-	error !== null &&
-	"data" in error &&
-	(error.data as { code?: unknown } | null)?.code === "BAD_REQUEST";
+// An empty visibility field on calendar work resolves to the opening the server would derive. One occurrence keeps
+// the opening it already has, so moving its deadline does not hide open work or shift its cutoff. That opening gives
+// way to the default once the new At or By time falls before it, or reaches the cutoff that comes with it.
+export const withDefaultOpening = (timing: TaskTimingInput, scheduled: boolean, kept: KeptOpening | null = null) => {
+	if (!scheduled || timing.show) return timing;
+	return { ...timing, show: kept && keepsOpening(timing, kept) ? kept.local : getDefaultScheduleOpening(timing) };
+};
 
 // Waits for a pause, then reports only the newest request. A failed or skipped run reports null.
 export const createLatestRunner = <Result>({

@@ -5,6 +5,7 @@ import { rmSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import https from "node:https";
 import path from "node:path";
+import { Temporal } from "@js-temporal/polyfill";
 import type { AssignedTask, Prisma } from "@prisma/client";
 import { register } from "@/instrumentation";
 import { getDashboardData } from "@/lib/dashboard/queries";
@@ -15,6 +16,7 @@ import { getPerformedAtOptions } from "@/lib/taskPerformedAt";
 import { TASK_RECAP_KIND } from "@/lib/taskRecaps";
 import { readReminderSignInHref } from "@/lib/tasks/href";
 import { getTasksManageData, getTasksTodoData, getTasksTodoPageData } from "@/lib/tasks/queries";
+import { foldDefaultOpening, withDefaultOpening } from "@/lib/taskTimingForm";
 import { getStartOfWeekInTimeZone } from "@/lib/timeZones";
 import { getWeekViewData } from "@/lib/week-view/queries";
 import { hasAssignedTaskCapacity, lockAssignedTask } from "@/server/assignedTaskState";
@@ -3800,4 +3802,89 @@ test("the existing server startup worker sends recaps and individual reminders t
 		},
 		{ fakeTimeouts: true },
 	);
+});
+
+test("task details moves a daily occurrence to tomorrow, and rejected timing carries its reason", async () => {
+	await withTaskClock("2026-11-24T04:00:00Z", async () => {
+		const source = await makeTask({ isRecurring: false });
+		await manage.saveTiming({
+			householdId,
+			id: source.id,
+			scope: "series",
+			interval: 1440,
+			timing: { ...emptyTiming, by: "2026-11-25T18:00" },
+		});
+		const stored = () =>
+			prisma.assignedTask.findFirstOrThrow({
+				where: { occurrenceSchedule: { sourceId: source.id } },
+				orderBy: { schedulePosition: "asc" },
+			});
+		const first = await stored();
+		const input = { householdId, id: first.id, scope: "occurrence" as const };
+		// Build the request the way the form does: Show on To do stays empty and folded.
+		const draft = async (by: string) => {
+			const { occurrence } = await manage.timingDetails({ householdId, id: first.id });
+			if (!occurrence?.local.show) throw new Error("Expected a stored opening");
+			const shown = foldDefaultOpening(occurrence.local, true);
+			expect(shown.show).toBeNull();
+			const kept = { local: occurrence.local.show, timeZone: occurrence.timeZone, cutoff: occurrence.timing.expiresAt };
+			return { stored: occurrence.local, timing: withDefaultOpening({ ...shown, by }, true, kept) };
+		};
+		const instant = (local: string) =>
+			new Date(Temporal.ZonedDateTime.from(`${local}[Pacific/Auckland]`).epochMilliseconds);
+		expect(first).toMatchObject({
+			availableAt: instant("2026-11-25T00:00"),
+			expiresAt: instant("2026-11-26T00:00"),
+			hasExplicitExpiry: false,
+		});
+
+		// A later deadline inside the occurrence's window leaves its opening and cutoff alone.
+		const sameDay = await draft("2026-11-25T22:00");
+		expect(sameDay.timing.show).toBe(sameDay.stored.show);
+		await manage.saveTiming({ ...input, timing: sameDay.timing });
+		expect(await stored()).toMatchObject({
+			availableAt: first.availableAt,
+			dueAt: instant("2026-11-25T22:00"),
+			expiresAt: first.expiresAt,
+		});
+
+		// Past the cutoff, the stored opening can no longer be kept, so the form moves it with the deadline.
+		const tomorrow = await draft("2026-11-26T18:00");
+		await expect(
+			manage.saveTiming({ ...input, timing: { ...tomorrow.timing, show: tomorrow.stored.show } }),
+		).rejects.toMatchObject({ code: "BAD_REQUEST", cause: { appErrorCode: "TASK_TIMING_ORDER" } });
+		expect(tomorrow.timing.show).toBe("2026-11-26T00:00");
+		await manage.saveTiming({ ...input, timing: tomorrow.timing });
+		expect(await stored()).toMatchObject({
+			id: first.id,
+			availableAt: instant("2026-11-26T00:00"),
+			dueAt: instant("2026-11-26T18:00"),
+			expiresAt: instant("2026-11-27T00:00"),
+			occurrenceOverridden: true,
+		});
+
+		const series = { householdId, id: source.id, scope: "series" as const, interval: 1440 as const };
+		const { series: next } = await manage.timingDetails({ householdId, id: source.id });
+		if (!next) throw new Error("Expected an upcoming occurrence");
+		await expect(
+			manage.saveTiming({ ...series, position: next.position + 1, timing: next.local }),
+		).rejects.toMatchObject({ cause: { appErrorCode: "TASK_TIMING_SERIES_CHANGED" } });
+		await expect(
+			manage.previewTiming({ ...series, position: next.position, timing: { ...emptyTiming, by: "2026-11-20T18:00" } }),
+		).rejects.toMatchObject({ cause: { appErrorCode: "TASK_TIMING_PAST" } });
+		await expect(
+			manage.previewTiming({ ...series, position: next.position, timing: emptyTiming }),
+		).rejects.toMatchObject({ cause: { appErrorCode: "TASK_TIMING_NEEDS_TIME" } });
+		await expect(
+			manage.previewTiming({
+				...series,
+				position: next.position,
+				timing: next.local,
+				reminder: { mode: "DEADLINE", minutes: 60, openRecipientMemberId: "missing" },
+			}),
+		).rejects.toMatchObject({ cause: { appErrorCode: "TASK_TIMING_REMINDER_NEEDS_RECIPIENT" } });
+		await expect(manage.skipOccurrence({ householdId, id: source.id })).rejects.toMatchObject({
+			cause: { appErrorCode: "TASK_TIMING_NOT_SKIPPABLE" },
+		});
+	});
 });
