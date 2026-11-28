@@ -76,3 +76,60 @@ test("moves one calendar occurrence without moving the next pickup", async ({ pa
 	await openTasks(page, householdId);
 	await expect(page.getByRole("button", { name: "Complete Put the bins out" })).toHaveCount(0);
 });
+
+test("keeps a deadline-only calendar task folded when reopened", async ({ page }) => {
+	const { householdId, userIds } = await createHousehold([{ user: "approver", role: "APPROVER" }]);
+	const { presetId } = await createPreset({
+		householdId,
+		createdById: userIds.approver,
+		label: "Water the garden",
+		bucket: "QUICK",
+	});
+	await createAssignment({ householdId, presetId, assignedToId: null, assignedById: userIds.approver });
+	const nextWeek = Temporal.Now.plainDateISO("Pacific/Auckland").add({ weeks: 1 });
+
+	await openTasks(page, householdId, "tab=manage&userId=all");
+	const details = page.getByRole("button", { name: "Task details for Water the garden" });
+	const editor = page.getByRole("dialog", { name: "Task details for Water the garden" });
+	const show = editor.getByLabel("Show on To do (optional)");
+	await details.click();
+	await editor.getByRole("button", { name: "Repeat on a calendar" }).click();
+	await expect(editor.getByText("Add at least one of By, At or Show on To do.")).toBeVisible();
+	await editor.getByLabel("By (optional)", { exact: true }).fill(`${nextWeek}T07:00`);
+	await expect(editor).toContainText("Next occurrence");
+	await editor.getByRole("button", { name: "Save timing" }).click();
+	await expect(editor).toBeHidden();
+
+	const occurrence = () =>
+		getPrisma().assignedTask.findFirstOrThrow({
+			where: { householdId, occurrenceScheduleId: { not: null } },
+			orderBy: { schedulePosition: "asc" },
+		});
+	const saved = await occurrence();
+	expect(saved.availableAt?.getTime()).toBe(
+		Temporal.ZonedDateTime.from(`${nextWeek}T00:00[Pacific/Auckland]`).epochMilliseconds,
+	);
+
+	// The stored midnight opening is the default, so it stays out of the way for the occurrence and the series.
+	await details.click();
+	await expect(editor.getByRole("button", { name: "This occurrence" })).toHaveAttribute("aria-pressed", "true");
+	await expect(editor.getByLabel("By (optional)", { exact: true })).toHaveValue(`${nextWeek}T07:00`);
+	await expect(show).toBeHidden();
+	await editor.getByRole("button", { name: "Entire series" }).click();
+	await expect(editor.getByLabel("By (optional)", { exact: true })).toHaveValue(`${nextWeek}T07:00`);
+	await expect(show).toBeHidden();
+	await editor.getByRole("button", { name: "This occurrence" }).click();
+	await editor.getByText("More timing", { exact: true }).click();
+	await expect(show).toHaveValue("");
+	await expect(editor.getByText("Shows from midnight on the day of its At or By time.")).toBeVisible();
+
+	// Saving the untouched form resubmits the stored opening and does not mark a moved occurrence.
+	await editor.getByRole("button", { name: "Save timing" }).click();
+	await expect(editor).toBeHidden();
+	expect(await occurrence()).toMatchObject({
+		id: saved.id,
+		availableAt: saved.availableAt,
+		expiresAt: saved.expiresAt,
+		occurrenceOverridden: false,
+	});
+});

@@ -107,6 +107,8 @@
 	"Copy": "Copy",
 	"Copy credential": "Copy credential",
 	"Copy this credential into Home Assistant’s secrets.yaml. Tskr shows it here only once.": "Copy this credential into Home Assistant’s secrets.yaml. Tskr shows it here only once.",
+	"Couldn't update the summary.": "Couldn't update the summary.",
+	"Couldn't update the summary: {{message}}": "Couldn't update the summary: {{message}}",
 	"Count towards": "Count towards",
 	"Counted towards {{name}}'s {{task}}": "Counted towards {{name}}'s {{task}}",
 	"Counted towards {{task}}": "Counted towards {{task}}",
