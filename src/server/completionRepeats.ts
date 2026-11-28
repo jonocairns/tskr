@@ -8,6 +8,7 @@ import { getTaskPerformedAt } from "@/lib/taskPerformedAt";
 import { advanceTaskScheduleLocal } from "@/lib/taskSchedule";
 import { resolveTaskLocal, type TaskScheduleInterval, taskScheduleIntervalSchema, toTaskLocal } from "@/lib/taskTiming";
 import { lockAssignedTask } from "@/server/assignedTaskState";
+import { timingError } from "@/server/taskTimingErrors";
 
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type RepeatTask = Pick<
@@ -60,7 +61,7 @@ export const saveCompletionRepeat = ({
 		});
 		if (!task) throw new TRPCError({ code: "NOT_FOUND", message: "Task not found" });
 		if (!canConfigureCompletionRepeat(task)) {
-			throw new TRPCError({ code: "BAD_REQUEST", message: "The repeat setting cannot be changed for this task." });
+			throw timingError("TASK_TIMING_UNAVAILABLE", "The repeat setting cannot be changed for this task.");
 		}
 		await tx.assignedTask.update({
 			where: { id },

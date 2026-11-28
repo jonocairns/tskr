@@ -34,6 +34,8 @@ const getTranslatedAppError = (code: AppErrorCode, t: Translator) => {
 			return t("This task is unavailable at that time. Choose another time or refresh the task list.");
 		case "TASK_TIMING_ORDER":
 			return t("Check the order of the task times.");
+		case "TASK_TIMING_PAST_CUTOFF":
+			return t("This occurrence closes before that time. Set Expires at to keep it open longer.");
 		case "TASK_TIMING_NEEDS_TIME":
 			return t("Add at least one of By, At or Show on To do.");
 		case "TASK_TIMING_OUTSIDE_INTERVAL":

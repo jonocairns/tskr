@@ -740,7 +740,13 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 					version.timeZone,
 				);
 			}
-			assertTimingOrder(timing);
+			// The order was valid before this derived cutoff, so only the cutoff can fail it now.
+			if (!isValidTaskTiming(timing)) {
+				throw timingError(
+					"TASK_TIMING_PAST_CUTOFF",
+					"This occurrence closes before that time. Set Expires at to keep it open longer.",
+				);
+			}
 		}
 		return { scope: edit.scope, timing, timeZone: version.timeZone };
 	}

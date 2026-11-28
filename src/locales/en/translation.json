@@ -536,6 +536,7 @@
 	"This occurrence": "This occurrence",
 	"This occurrence can't be reassigned.": "This occurrence can't be reassigned.",
 	"This occurrence can't be skipped.": "This occurrence can't be skipped.",
+	"This occurrence closes before that time. Set Expires at to keep it open longer.": "This occurrence closes before that time. Set Expires at to keep it open longer.",
 	"This reminder falls outside the task's available time.": "This reminder falls outside the task's available time.",
 	"This removes all members, tasks, and history.": "This removes all members, tasks, and history.",
 	"This removes the task from the list. Its completions stay in Done.": "This removes the task from the list. Its completions stay in Done.",

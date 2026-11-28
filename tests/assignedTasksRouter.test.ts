@@ -3852,7 +3852,7 @@ test("task details moves a daily occurrence to tomorrow, and rejected timing car
 		const tomorrow = await draft("2026-11-26T18:00");
 		await expect(
 			manage.saveTiming({ ...input, timing: { ...tomorrow.timing, show: tomorrow.stored.show } }),
-		).rejects.toMatchObject({ code: "BAD_REQUEST", cause: { appErrorCode: "TASK_TIMING_ORDER" } });
+		).rejects.toMatchObject({ code: "BAD_REQUEST", cause: { appErrorCode: "TASK_TIMING_PAST_CUTOFF" } });
 		expect(tomorrow.timing.show).toBe("2026-11-26T00:00");
 		await manage.saveTiming({ ...input, timing: tomorrow.timing });
 		expect(await stored()).toMatchObject({
