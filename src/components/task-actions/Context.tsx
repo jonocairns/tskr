@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { createContext, useContext, useEffect, useRef, useState, useTransition } from "react";
 
 import type { PresetOption, PresetSummary, PresetTemplate } from "@/components/task-actions/types";
-import { ToastAction } from "@/components/ui/Toast";
+import { LOG_UNDO_DURATION_MS, useLogUndo } from "@/hooks/useLogUndo";
 import { useToast } from "@/hooks/useToast";
 import { useTranslation } from "@/lib/i18nClient";
 import { DEFAULT_DURATION_BUCKET, type DurationKey, PRESET_TASKS } from "@/lib/points";
@@ -59,29 +59,11 @@ export const TaskActionsProvider = ({
 	const { t } = useTranslation();
 	const utils = trpc.useUtils();
 	const onUndoneRef = useRef<(() => void) | undefined>(undefined);
-
-	const revertLogMutation = trpc.logs.updateStatus.useMutation({
-		onSuccess: () => {
-			toast({ title: t("Entry reverted"), description: t("The points from this entry were removed.") });
-			utils.logs.invalidate();
-			router.refresh();
-		},
-		onError: (error) => {
-			toast({
-				title: t("Unable to undo"),
-				description: error.message ?? t("Try again shortly."),
-				variant: "destructive",
-			});
-			router.refresh();
-		},
-	});
+	const undoAction = useLogUndo();
 
 	const createLogMutation = trpc.logs.create.useMutation({
 		onSuccess: (data) => {
 			const isPending = data.entry.status === "PENDING";
-			// The toast stays clickable during its exit animation; send one revert per tap.
-			let undoRequested = false;
-			const onUndone = onUndoneRef.current;
 			setNote("");
 			toast({
 				title: data.countedTowards
@@ -102,19 +84,8 @@ export const TaskActionsProvider = ({
 						? t("Task logged and waiting for approval.")
 						: t("Task recorded and points added."),
 				variant: isPending ? "warning" : "success",
-				duration: 8000,
-				action: (
-					<ToastAction
-						altText={t("Undo from History")}
-						onClick={() => {
-							if (undoRequested) return;
-							undoRequested = true;
-							revertLogMutation.mutate({ id: data.entry.id, action: "revert" }, { onSuccess: () => onUndone?.() });
-						}}
-					>
-						{t("Undo")}
-					</ToastAction>
-				),
+				duration: LOG_UNDO_DURATION_MS,
+				action: undoAction(data.entry.id, onUndoneRef.current),
 			});
 			utils.logs.invalidate();
 			router.refresh();

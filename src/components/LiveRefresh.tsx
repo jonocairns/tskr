@@ -7,9 +7,10 @@ type Props = {
 	householdId: string;
 	enabled?: boolean;
 	debounceMs?: number;
+	taskTimingRefreshAt?: string | null;
 };
 
-export const LiveRefresh = ({ householdId, enabled = true, debounceMs = 300 }: Props) => {
+export const LiveRefresh = ({ householdId, enabled = true, debounceMs = 300, taskTimingRefreshAt }: Props) => {
 	const router = useRouter();
 	const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -42,6 +43,22 @@ export const LiveRefresh = ({ householdId, enabled = true, debounceMs = 300 }: P
 			}
 		};
 	}, [debounceMs, enabled, router, householdId]);
+
+	useEffect(() => {
+		if (!enabled || !taskTimingRefreshAt) return;
+		// Cap the delay so long calendar schedules stay within the browser timer range.
+		const boundary = new Date(taskTimingRefreshAt).getTime();
+		let timer: ReturnType<typeof setTimeout>;
+		const scheduleBoundary = () => {
+			const remaining = boundary - Date.now();
+			timer = setTimeout(
+				remaining > 86400000 ? scheduleBoundary : () => router.refresh(),
+				Math.min(Math.max(0, remaining) + 50, 86400000),
+			);
+		};
+		scheduleBoundary();
+		return () => clearTimeout(timer);
+	}, [enabled, router, taskTimingRefreshAt]);
 
 	return null;
 };

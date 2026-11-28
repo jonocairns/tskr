@@ -4,6 +4,7 @@ import { CheckIcon, Loader2Icon, Trash2Icon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { TaskTimingDetails } from "@/components/TaskTimingDetails";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -30,6 +31,7 @@ import {
 	formatCadenceOption,
 	formatCadenceTargetLabel,
 } from "@/lib/assignedTasksCadence";
+import type { DateFormat, TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import { trpc } from "@/lib/trpc/react";
 import { cn } from "@/lib/utils";
@@ -50,6 +52,9 @@ type AssignedTaskRow = {
 	cadenceTarget: number;
 	cadenceIntervalMinutes: number;
 	isRecurring: boolean;
+	isScheduled?: boolean;
+	isRotating?: boolean;
+	legacyCadenceEnded?: boolean;
 	assignedAt: string;
 	progress: { completed: number; target: number; isRecurring: boolean };
 };
@@ -105,12 +110,20 @@ const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: r
 type Props = {
 	householdId: string;
 	initialTasks: AssignedTaskRow[];
+	timingFormats?: { dateFormat: DateFormat; timeFormat: TimeFormat };
 	members: Array<{ id: string; name: string | null; email: string | null }>;
 	highlightTaskId?: string | null;
 	revealRequest?: { id: string; count: number } | null;
 };
 
-export const AssignedTasksManager = ({ householdId, initialTasks, members, highlightTaskId, revealRequest }: Props) => {
+export const AssignedTasksManager = ({
+	householdId,
+	initialTasks,
+	timingFormats,
+	members,
+	highlightTaskId,
+	revealRequest,
+}: Props) => {
 	const router = useRouter();
 	const { toast } = useToast();
 	const { t } = useTranslation();
@@ -149,7 +162,7 @@ export const AssignedTasksManager = ({ householdId, initialTasks, members, highl
 	const savedById = useMemo(() => new Map(savedTasks.map((task) => [task.id, task])), [savedTasks]);
 	const isCadenceDirty = (task: AssignedTaskRow) => {
 		const saved = savedById.get(task.id);
-		if (!saved) {
+		if (!saved || task.isScheduled) {
 			return false;
 		}
 		if (saved.isRecurring !== task.isRecurring) {
@@ -198,7 +211,7 @@ export const AssignedTasksManager = ({ householdId, initialTasks, members, highl
 	// Filter on the saved assignee, so reassigning a row doesn't hide it before it is saved.
 	const matchesFilter = (task: AssignedTaskRow) =>
 		assigneeFilter === ASSIGNEE_ALL_VALUE ||
-		((savedById.get(task.id) ?? task).assigneeId ?? UNASSIGNED_VALUE) === assigneeFilter;
+		(!task.isRotating && ((savedById.get(task.id) ?? task).assigneeId ?? UNASSIGNED_VALUE) === assigneeFilter);
 	// A row saved out of the current filter stays until the user is done with it: no "Saved" confirmation is
 	// showing for it, focus isn't in it (popups and dialogs it opened count as inside), it has no new unsaved
 	// edits, and the last click wasn't on it. Several rows can be retained at once; they are released together
@@ -436,9 +449,7 @@ export const AssignedTasksManager = ({ householdId, initialTasks, members, highl
 		updateMutation.mutate({
 			householdId,
 			id: taskId,
-			cadenceTarget,
-			cadenceIntervalMinutes,
-			isRecurring: task.isRecurring,
+			...(task.isScheduled ? {} : { cadenceTarget, cadenceIntervalMinutes, isRecurring: task.isRecurring }),
 			assigneeId: task.assigneeId,
 		});
 	};
@@ -472,83 +483,96 @@ export const AssignedTasksManager = ({ householdId, initialTasks, members, highl
 
 	// Progress reflects the saved schedule, so an unsaved schedule change would contradict it.
 	const formatProgress = (task: AssignedTaskRow) =>
-		isCadenceDirty(task)
-			? t("Save to update progress")
-			: task.progress.isRecurring
-				? t("{{completed}}/{{target}} this cycle", {
-						completed: task.progress.completed,
-						target: task.progress.target,
-					})
-				: t("{{completed}}/{{target}} completed", {
-						completed: task.progress.completed,
-						target: task.progress.target,
-					});
+		task.legacyCadenceEnded
+			? "—"
+			: isCadenceDirty(task)
+				? t("Save to update progress")
+				: task.progress.isRecurring
+					? t("{{completed}}/{{target}} this cycle", {
+							completed: task.progress.completed,
+							target: task.progress.target,
+						})
+					: t("{{completed}}/{{target}} completed", {
+							completed: task.progress.completed,
+							target: task.progress.target,
+						});
 
 	const highlightClass = (task: AssignedTaskRow) =>
 		task.id === highlightTaskId
 			? "animate-row-highlight motion-reduce:animate-none motion-reduce:bg-emerald-500/10 motion-reduce:shadow-[inset_3px_0_0_oklch(69.6%_0.17_162.48)]"
 			: undefined;
 
-	const renderAssignee = (task: AssignedTaskRow, id?: string) => (
-		<Select
-			value={task.assigneeId ?? UNASSIGNED_VALUE}
-			onValueChange={(value) => {
-				// A draft like the cadence fields, saved with the row so neither edit discards the other.
-				const member = members.find((item) => item.id === value);
-				updateTask(task.id, {
-					assigneeId: member?.id ?? null,
-					assigneeName: member?.name ?? null,
-					assigneeEmail: member?.email ?? null,
-				});
-			}}
-			disabled={isPending}
-		>
-			<SelectTrigger id={id} aria-label={id ? undefined : t("Assignee for {{task}}", { task: task.presetLabel })}>
-				<SelectValue>
-					{task.assigneeId === null ? t("Open") : (task.assigneeName ?? task.assigneeEmail ?? t("Unknown"))}
-				</SelectValue>
-			</SelectTrigger>
-			<SelectContent>
-				<SelectItem value={UNASSIGNED_VALUE}>{t("Open")}</SelectItem>
-				{members.map((member) => (
-					<SelectItem key={member.id} value={member.id}>
-						{member.name ?? member.email ?? t("Unknown")}
-					</SelectItem>
-				))}
-			</SelectContent>
-		</Select>
-	);
+	const renderAssignee = (task: AssignedTaskRow, id?: string) =>
+		task.isRotating ? (
+			<span className="text-sm">{t("Rotate assignees")}</span>
+		) : (
+			<Select
+				value={task.assigneeId ?? UNASSIGNED_VALUE}
+				onValueChange={(value) => {
+					// A draft like the cadence fields, saved with the row so neither edit discards the other.
+					const member = members.find((item) => item.id === value);
+					updateTask(task.id, {
+						assigneeId: member?.id ?? null,
+						assigneeName: member?.name ?? null,
+						assigneeEmail: member?.email ?? null,
+					});
+				}}
+				disabled={isPending}
+			>
+				<SelectTrigger id={id} aria-label={id ? undefined : t("Assignee for {{task}}", { task: task.presetLabel })}>
+					<SelectValue>
+						{task.assigneeId === null ? t("Open") : (task.assigneeName ?? task.assigneeEmail ?? t("Unknown"))}
+					</SelectValue>
+				</SelectTrigger>
+				<SelectContent>
+					<SelectItem value={UNASSIGNED_VALUE}>{t("Open")}</SelectItem>
+					{members.map((member) => (
+						<SelectItem key={member.id} value={member.id}>
+							{member.name ?? member.email ?? t("Unknown")}
+						</SelectItem>
+					))}
+				</SelectContent>
+			</Select>
+		);
 
-	const renderRepeats = (task: AssignedTaskRow, id?: string) => (
-		<Select
-			value={task.isRecurring ? String(task.cadenceIntervalMinutes) : CADENCE_NONE_VALUE}
-			onValueChange={(value) => {
-				if (!value) {
-					return;
-				}
-				if (value === CADENCE_NONE_VALUE) {
-					toggleRecurring(task.id, false);
-					return;
-				}
-				updateTask(task.id, {
-					cadenceIntervalMinutes: Number.parseInt(value, 10),
-					isRecurring: true,
-				});
-			}}
-			disabled={isPending}
-		>
-			<SelectTrigger id={id} aria-label={id ? undefined : t("Repeats for {{task}}", { task: task.presetLabel })}>
-				<SelectValue placeholder={t("Select repeat interval")} />
-			</SelectTrigger>
-			<SelectContent>
-				{CADENCE_OPTIONS.map((option) => (
-					<SelectItem key={option.value} value={option.value}>
-						{formatCadenceOption(option.value, t)}
-					</SelectItem>
-				))}
-			</SelectContent>
-		</Select>
-	);
+	const renderTimingDetails = (task: AssignedTaskRow) =>
+		timingFormats ? (
+			<TaskTimingDetails householdId={householdId} id={task.id} label={task.presetLabel} {...timingFormats} />
+		) : null;
+
+	const renderRepeats = (task: AssignedTaskRow, id?: string) =>
+		task.isScheduled ? (
+			<span className="text-sm">{t("Calendar schedule")}</span>
+		) : (
+			<Select
+				value={task.isRecurring ? String(task.cadenceIntervalMinutes) : CADENCE_NONE_VALUE}
+				onValueChange={(value) => {
+					if (!value) {
+						return;
+					}
+					if (value === CADENCE_NONE_VALUE) {
+						toggleRecurring(task.id, false);
+						return;
+					}
+					updateTask(task.id, {
+						cadenceIntervalMinutes: Number.parseInt(value, 10),
+						isRecurring: true,
+					});
+				}}
+				disabled={isPending}
+			>
+				<SelectTrigger id={id} aria-label={id ? undefined : t("Repeats for {{task}}", { task: task.presetLabel })}>
+					<SelectValue placeholder={t("Select repeat interval")} />
+				</SelectTrigger>
+				<SelectContent>
+					{CADENCE_OPTIONS.map((option) => (
+						<SelectItem key={option.value} value={option.value}>
+							{formatCadenceOption(option.value, t)}
+						</SelectItem>
+					))}
+				</SelectContent>
+			</Select>
+		);
 
 	const renderTarget = (task: AssignedTaskRow, id: string, className?: string) => (
 		<Input
@@ -730,7 +754,8 @@ export const AssignedTasksManager = ({ householdId, initialTasks, members, highl
 									{filteredTasks.map((task) => (
 										<TableRow key={task.id} data-task-id={task.id} className={highlightClass(task)}>
 											<TableCell>
-												<span className="font-semibold">{task.presetLabel}</span>
+												<span className="block font-semibold">{task.presetLabel}</span>
+												{renderTimingDetails(task)}
 												{matchesFilter(task) ? null : (
 													<span className="block text-xs text-muted-foreground">{t("Not in this filter")}</span>
 												)}
@@ -738,7 +763,7 @@ export const AssignedTasksManager = ({ householdId, initialTasks, members, highl
 											<TableCell>{renderAssignee(task)}</TableCell>
 											<TableCell>{renderRepeats(task)}</TableCell>
 											<TableCell>
-												{task.isRecurring ? (
+												{task.isRecurring && !task.isScheduled ? (
 													<>
 														<Label className="sr-only" htmlFor={`cadence-${task.id}`}>
 															{formatCadenceTargetLabel(task.cadenceIntervalMinutes, t)}
@@ -787,6 +812,7 @@ export const AssignedTasksManager = ({ householdId, initialTasks, members, highl
 									<div className="flex items-start justify-between gap-3">
 										<div className="min-w-0">
 											<p className="font-semibold">{task.presetLabel}</p>
+											{renderTimingDetails(task)}
 											{matchesFilter(task) ? null : (
 												<p className="text-xs text-muted-foreground">{t("Not in this filter")}</p>
 											)}
@@ -803,7 +829,7 @@ export const AssignedTasksManager = ({ householdId, initialTasks, members, highl
 											<Label htmlFor={`m-repeats-${task.id}`}>{t("Repeats")}</Label>
 											{renderRepeats(task, `m-repeats-${task.id}`)}
 										</div>
-										{task.isRecurring ? (
+										{task.isRecurring && !task.isScheduled ? (
 											<div className="grid content-start gap-2">
 												<Label htmlFor={`m-cadence-${task.id}`} className="whitespace-nowrap">
 													{formatCadenceTargetLabel(task.cadenceIntervalMinutes, t)}

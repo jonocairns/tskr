@@ -1,34 +1,98 @@
 import "server-only";
 
-import { computeAssignedTaskState } from "@/lib/assignedTasks";
-import { buildAssignedTaskEntries } from "@/lib/dashboard/assigned";
+import { computeAssignedTaskState, getAssignedTaskPeriodBounds, isAssignedTaskInWindow } from "@/lib/assignedTasks";
+import { buildAssignedTaskEntries, getTaskTimingRefreshAt } from "@/lib/dashboard/assigned";
 import { mapPresetSummaries } from "@/lib/dashboard/presets";
 import { getHouseholdAssignedTasks } from "@/lib/dashboard/queries";
 import { applyUserPresetOrdering } from "@/lib/presetTaskOrdering";
+import { getSharedPresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
+import { getTaskReminderLogicalKey, TASK_REMINDER_KIND } from "@/lib/taskReminders";
+import { readTaskRotation } from "@/server/taskRotations";
 
-export const getTasksTodoData = async ({
+export const getTaskSuggestions = (householdId: string) =>
+	prisma.presetTask.findMany({
+		where: getSharedPresetWhere(householdId),
+		select: { id: true, label: true },
+		orderBy: [{ label: "asc" }, { id: "asc" }],
+	});
+
+export const getTasksTodoPageData = async ({
 	householdId,
 	actingUserId,
 	userId,
 	now = new Date(),
 	timeZone,
+	reminderId,
+	reminderSelection,
 }: {
 	householdId: string;
 	actingUserId: string;
 	userId: string;
 	now?: Date;
 	timeZone: string;
+	reminderId?: string | null;
+	reminderSelection?: string;
 }) => {
-	const tasks = await getHouseholdAssignedTasks(householdId);
-	return buildAssignedTaskEntries({
-		tasks: tasks.filter((task) => userId === "all" || task.assignedToId === userId || task.assignedToId === null),
-		userId: actingUserId,
-		groupRelativeToUserId: userId === "all" ? undefined : userId,
-		now,
-		timeZone,
-	});
+	const [tasks, reminder] = await Promise.all([
+		getHouseholdAssignedTasks(householdId, { now }),
+		reminderId
+			? prisma.scheduledPushDelivery.findFirst({
+					where: {
+						id: reminderId,
+						kind: TASK_REMINDER_KIND,
+						membership: { householdId, userId: actingUserId },
+					},
+					select: { items: { orderBy: { taskId: "asc" }, select: { taskId: true, logicalKey: true } } },
+				})
+			: null,
+	]);
+	const filtered = tasks.filter(
+		(task) => userId === "all" || task.assignedToId === userId || task.assignedToId === null,
+	);
+	const getEntries = (rows: typeof tasks) =>
+		buildAssignedTaskEntries({
+			tasks: rows,
+			userId: actingUserId,
+			groupRelativeToUserId: userId === "all" ? undefined : userId,
+			now,
+			timeZone,
+		});
+	const selection = reminderSelection === undefined ? null : Buffer.from(reminderSelection, "base64url");
+	const remindedItems = reminder?.items.filter(
+		(_, index) => !selection || (selection[index >> 3] & (1 << (index % 8))) !== 0,
+	);
+	const remindedKeys = new Map(remindedItems?.map(({ taskId, logicalKey }) => [taskId, logicalKey]));
+	const remindedEntries = reminder
+		? getEntries(
+				tasks.filter((task) => {
+					const key = remindedKeys.get(task.id);
+					if (!key) return false;
+					const cycleStart = task.isRecurring
+						? getAssignedTaskPeriodBounds(now, task.cadenceIntervalMinutes, timeZone).periodStart
+						: null;
+					return getTaskReminderLogicalKey(task, cycleStart) === key;
+				}),
+			).filter((entry) => entry.state === "available")
+		: null;
+	const shownInReminder = new Set(remindedEntries?.map((entry) => entry.id));
+	return {
+		entries: getEntries(filtered).filter((entry) => !shownInReminder.has(entry.id)),
+		remindedEntries,
+		refreshAt: getTaskTimingRefreshAt(filtered, now),
+		hiddenOwnTasks: tasks
+			.filter(
+				(task) =>
+					task.assignedToId === actingUserId &&
+					(task.availableAt || task.expiresAt) &&
+					!isAssignedTaskInWindow(task, now),
+			)
+			.map((task) => ({ id: task.id, label: task.preset.label })),
+	};
 };
+
+export const getTasksTodoData = async (args: Parameters<typeof getTasksTodoPageData>[0]) =>
+	(await getTasksTodoPageData(args)).entries;
 
 // The page resolves the viewer's role before selecting this management-only loader.
 export const getTasksManageData = async ({
@@ -49,7 +113,7 @@ export const getTasksManageData = async ({
 			orderBy: { createdAt: "asc" },
 		}),
 		prisma.presetTask.findMany({
-			where: { householdId, isShared: true, archivedAt: null },
+			where: getSharedPresetWhere(householdId),
 			orderBy: { createdAt: "asc" },
 			select: {
 				id: true,
@@ -70,7 +134,7 @@ export const getTasksManageData = async ({
 				sortOrder: true,
 			},
 		}),
-		getHouseholdAssignedTasks(householdId),
+		getHouseholdAssignedTasks(householdId, { now, manage: true }),
 	]);
 
 	const presetSummaries = mapPresetSummaries(applyUserPresetOrdering(presets, presetOrders));
@@ -78,6 +142,9 @@ export const getTasksManageData = async ({
 		id: task.id,
 		presetId: task.presetId,
 		presetLabel: task.preset.label,
+		isScheduled: Boolean(task.schedule),
+		isRotating: Boolean(task.schedule?.versions?.[0] && readTaskRotation(task.schedule.versions[0])),
+		legacyCadenceEnded: Boolean(task.cadenceEndsAt && task.cadenceEndsAt <= now),
 		assigneeId: task.assignedTo?.id ?? null,
 		assigneeName: task.assignedTo?.name ?? null,
 		assigneeEmail: task.assignedTo?.email ?? null,

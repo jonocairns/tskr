@@ -16,9 +16,10 @@ import { useTranslation } from "@/lib/i18nClient";
 type AuthCtaProps = {
 	authError?: AuthErrorInfo | null;
 	googleEnabled: boolean;
+	callbackUrl?: string;
 };
 
-export const AuthCta = ({ authError, googleEnabled }: AuthCtaProps) => {
+export const AuthCta = ({ authError, googleEnabled, callbackUrl }: AuthCtaProps) => {
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [isPending, startTransition] = useTransition();
@@ -44,6 +45,7 @@ export const AuthCta = ({ authError, googleEnabled }: AuthCtaProps) => {
 					email: trimmedEmail,
 					password,
 					redirect: false,
+					...(callbackUrl ? { callbackUrl } : {}),
 				});
 
 				if (!result || result.error || result.ok === false) {
@@ -106,7 +108,11 @@ export const AuthCta = ({ authError, googleEnabled }: AuthCtaProps) => {
 			<div className="flex w-full flex-col gap-4">
 				{googleEnabled ? (
 					<>
-						<Button size="lg" onClick={() => signIn("google")} disabled={isPending}>
+						<Button
+							size="lg"
+							onClick={() => signIn("google", callbackUrl ? { callbackUrl } : undefined)}
+							disabled={isPending}
+						>
 							{t("Sign in with Google")}
 						</Button>
 						<div className="flex items-center gap-3 text-xs uppercase tracking-[0.2em] text-muted-foreground">

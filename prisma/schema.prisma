@@ -85,6 +85,7 @@ model User {
   presetTasks       PresetTask[]
   presetTaskOrders  PresetTaskOrder[]
   assignedTasks     AssignedTask[] @relation("AssignedTo")
+  occurrenceAssigneeSnapshots TaskOccurrenceAssigneeSnapshot[]
   createdAssignedTasks AssignedTask[] @relation("AssignedBy")
   pushSubscriptions PushSubscription[]
   rewardClaimLimits RewardClaimLimit[]
@@ -210,6 +211,8 @@ model HouseholdMember {
   joinedAt                 DateTime      @default(now())
   household                Household     @relation(fields: [householdId], references: [id], onDelete: Cascade)
   user                     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notificationPreference   NotificationPreference?
+  scheduledPushDeliveries  ScheduledPushDelivery[]
 
   @@unique([householdId, userId])
   @@index([householdId])
@@ -304,6 +307,7 @@ model PointLog {
   preset          PresetTask?     @relation(fields: [presetId], references: [id], onDelete: SetNull)
   assignedTaskId  String?
   assignedTask    AssignedTask?   @relation(fields: [assignedTaskId], references: [id], onDelete: SetNull)
+  occurrenceAssigneeSnapshot TaskOccurrenceAssigneeSnapshot?
   durationMinutes Int?
   rewardCost      Int?
   status          LogStatus       @default(APPROVED)
@@ -360,6 +364,7 @@ model PresetTask {
   templateKey String?
   iconKey     String?
   isShared    Boolean   @default(false)
+  showInQuickLog Boolean @default(true)
   approvalOverride ApprovalOverride?
   archivedAt DateTime?
   logs        PointLog[]
@@ -408,10 +413,138 @@ model AssignedTask {
   cadenceIntervalMinutes Int
   isRecurring            Boolean            @default(false)
   logs                   PointLog[]
+  availableAt            DateTime?
+  intendedAt             DateTime?
+  dueAt                  DateTime?
+  expiresAt              DateTime?
+  hasExplicitExpiry      Boolean            @default(false)
+  cadenceEndsAt          DateTime?
+  occurrenceScheduleId   String?
+  occurrenceSchedule     TaskSchedule? @relation("TaskOccurrences", fields: [occurrenceScheduleId], references: [id], onDelete: Cascade)
+  schedulePosition       Int?
+  occurrenceOverridden   Boolean            @default(false)
+  occurrenceAssigneeOverride Json?
+  skippedAt              DateTime?
+  schedule               TaskSchedule?      @relation("TaskScheduleSource")
+  reminder               TaskReminder?
+
+  @@unique([occurrenceScheduleId, schedulePosition])
 
   @@index([householdId])
   @@index([assignedToId])
   @@index([presetId])
   @@index([status])
   @@index([householdId, archivedAt, status])
+}
+
+// The source remains linked to its flexible history after switching to a calendar schedule.
+model TaskSchedule {
+  id          String                @id @default(cuid())
+  sourceId    String                @unique
+  source      AssignedTask          @relation("TaskScheduleSource", fields: [sourceId], references: [id], onDelete: Cascade)
+  occurrences AssignedTask[]        @relation("TaskOccurrences")
+  versions    TaskScheduleVersion[]
+}
+
+// A series edit starts at a position. Earlier versions remain available to resolve past work.
+model TaskScheduleVersion {
+  scheduleId     String
+  schedule       TaskSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  firstPosition  Int
+  anchorPosition Int
+  interval       Int
+  timeZone       String
+  opensLocal     String
+  atLocal        String?
+  dueLocal       String?
+  expiresLocal   String?
+  rotation       Json?
+
+  @@id([scheduleId, firstPosition])
+}
+
+enum TaskReminderMode {
+  OFF
+  EXPLICIT
+  DEADLINE
+  CYCLE
+}
+
+// A source task can provide the default for its series. An occurrence can override it.
+model TaskReminder {
+  taskId                String           @id
+  task                  AssignedTask     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  mode                  TaskReminderMode
+  explicitAt            DateTime?
+  minutesBeforeDeadline Int?
+  cycleDay              Int?
+  cycleTime             String?
+  // Retain the selected membership identity after departure, without falling back to another member.
+  openRecipientMemberId String?
+}
+
+model NotificationPreference {
+  membershipId      String          @id
+  membership        HouseholdMember @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  taskReminders     Boolean         @default(false)
+  householdActivity Boolean         @default(true)
+  quietFrom         String?
+  quietUntil        String?
+}
+
+enum ScheduledPushStatus {
+  SENDING
+  RETRY
+  SENT
+  SKIPPED
+  FAILED
+  AMBIGUOUS
+}
+
+model ScheduledPushDelivery {
+  id           String                @id @default(cuid())
+  membershipId String
+  membership   HouseholdMember       @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  kind         String
+  scheduledAt  DateTime
+  status       ScheduledPushStatus
+  attemptedAt  DateTime?
+  retryAt      DateTime?
+  items        ScheduledPushItem[]
+  devices      ScheduledPushDevice[]
+
+  @@unique([membershipId, kind, scheduledAt])
+  @@index([status, attemptedAt])
+}
+
+model ScheduledPushItem {
+  membershipId String
+  kind         String
+  logicalKey   String
+  deliveryId   String
+  delivery     ScheduledPushDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  taskId       String
+
+  @@id([membershipId, kind, logicalKey])
+  @@index([deliveryId])
+}
+
+model ScheduledPushDevice {
+  deliveryId     String
+  delivery       ScheduledPushDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  subscriptionId String
+  status         ScheduledPushStatus
+  retryAt        DateTime?
+
+  @@id([deliveryId, subscriptionId])
+}
+
+// A reopened occurrence can change assignees without changing the owner shown for its earlier logs.
+model TaskOccurrenceAssigneeSnapshot {
+  logId        String   @id
+  log          PointLog @relation(fields: [logId], references: [id], onDelete: Cascade)
+  assignedToId String?
+  assignedTo   User?    @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  @@index([assignedToId])
 }

@@ -10,7 +10,31 @@ import { getAssignedTaskStatus } from "@/server/assignedTaskState";
 
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type CompletionPreset = Pick<PresetTask, "id" | "label" | "bucket" | "approvalOverride">;
-type CompletionTask = Pick<AssignedTask, "id" | "isRecurring" | "cadenceTarget">;
+
+export const findTaskCompletionCandidates = (
+	tx: TransactionClient,
+	{ householdId, presetId, at }: { householdId: string; presetId: string; at: Date },
+) =>
+	tx.assignedTask.findMany({
+		where: {
+			householdId,
+			presetId,
+			status: "ACTIVE",
+			archivedAt: null,
+			skippedAt: null,
+			assignedAt: { lte: at },
+			AND: [
+				{ OR: [{ availableAt: null }, { availableAt: { lte: at } }] },
+				{ OR: [{ expiresAt: null }, { expiresAt: { gt: at } }] },
+				{ OR: [{ cadenceEndsAt: null }, { cadenceEndsAt: { gt: at } }] },
+			],
+		},
+		include: {
+			assignedTo: { select: { name: true, email: true } },
+			household: { select: { timeZone: true } },
+		},
+		orderBy: [{ assignedAt: "asc" }, { id: "asc" }],
+	});
 
 export const writePresetCompletion = async (
 	tx: TransactionClient,
@@ -25,7 +49,7 @@ export const writePresetCompletion = async (
 		householdId: string;
 		userId: string;
 		preset: CompletionPreset;
-		task: CompletionTask | null;
+		task: Pick<AssignedTask, "id" | "isRecurring" | "cadenceTarget"> | null;
 		at: Date;
 		description?: string;
 	},
@@ -93,7 +117,7 @@ export const notifyTaskCompleted = async ({
 						: t("{{actor}} completed {{task}}", params);
 			await broadcastPush(
 				{ title: t("Task completed"), body, url: "/", icon: "/icon-192.png", badge: "/icon-192.png" },
-				{ householdId, excludeUserId: userId },
+				{ householdId, excludeUserId: userId, householdActivity: true },
 			);
 		} catch (error) {
 			console.error("[push] notify failed", error);

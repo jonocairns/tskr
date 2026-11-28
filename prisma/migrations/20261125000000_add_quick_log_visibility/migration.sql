@@ -1,0 +1,1 @@
+ALTER TABLE "PresetTask" ADD COLUMN "showInQuickLog" BOOLEAN NOT NULL DEFAULT true;

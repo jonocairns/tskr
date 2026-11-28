@@ -3,7 +3,8 @@
 import { CheckIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-
+import { SaveToQuickLogButton } from "@/components/SaveToQuickLogButton";
+import { TaskTimingDetails } from "@/components/TaskTimingDetails";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -18,6 +19,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Progress } from "@/components/ui/Progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
+import { LOG_UNDO_DURATION_MS, useLogUndo } from "@/hooks/useLogUndo";
 import { useRelativeWhen } from "@/hooks/useRelativeWhen";
 import { useToast } from "@/hooks/useToast";
 import { formatCadenceInterval, getBucketLabels } from "@/lib/assignedTasksCadence";
@@ -30,10 +32,12 @@ export type AssignedTaskEntry = {
 	id: string;
 	group: "mine" | "open" | "others";
 	assignedToOther: boolean;
+	assigneeId: string | null;
 	assigneeLabel: string | null;
 	state: "available" | "awaitingApproval";
 	pendingCompleters: Array<string | null>;
 	presetId: string;
+	ownsListOnlyItem: boolean;
 	label: string;
 	bucket: DurationKey;
 	points: number;
@@ -45,6 +49,9 @@ export type AssignedTaskEntry = {
 	completedLastCycle: boolean;
 	lastCompletedAt: string | null;
 	nextResetAt: string | null;
+	intendedAt?: string | null;
+	dueAt?: string | null;
+	isScheduled?: boolean;
 };
 
 type Props = {
@@ -55,6 +62,8 @@ type Props = {
 	timeFormat: TimeFormat;
 	collapseOthers?: boolean;
 	mineLabel?: string;
+	canSaveToQuickLog?: boolean;
+	showTimingDetails?: boolean;
 };
 
 export const AssignedTaskTable = ({
@@ -65,10 +74,13 @@ export const AssignedTaskTable = ({
 	timeFormat,
 	collapseOthers = true,
 	mineLabel,
+	canSaveToQuickLog = false,
+	showTimingDetails = false,
 }: Props) => {
 	const router = useRouter();
 	const { toast } = useToast();
 	const { t } = useTranslation();
+	const undoAction = useLogUndo();
 	// Keep the last entry rendered while the dialog animates closed.
 	const [confirmEntry, setConfirmEntry] = useState<AssignedTaskEntry | null>(null);
 	const [confirmOpen, setConfirmOpen] = useState(false);
@@ -91,6 +103,9 @@ export const AssignedTaskTable = ({
 				description: isPendingApproval
 					? t("Completion logged and waiting on approval.")
 					: t("Completion logged and points added."),
+				variant: isPendingApproval ? "warning" : "success",
+				duration: LOG_UNDO_DURATION_MS,
+				action: undoAction(result.entry.id),
 			});
 			router.refresh();
 		},
@@ -166,6 +181,27 @@ export const AssignedTaskTable = ({
 											{t("Resets {{when}}", { when: formatWhen(entry.nextResetAt) })}
 										</span>
 									) : null}
+									{entry.intendedAt ? (
+										<span className="text-xs text-muted-foreground">
+											{t("Planned {{when}}", { when: formatWhen(entry.intendedAt) })}
+										</span>
+									) : null}
+									{entry.dueAt ? (
+										<span className="text-xs text-muted-foreground">
+											{t("Due {{when}}", { when: formatWhen(entry.dueAt) })}
+										</span>
+									) : null}
+									{showTimingDetails && (canSaveToQuickLog || (entry.assigneeId && !entry.assignedToOther)) ? (
+										<TaskTimingDetails
+											householdId={householdId}
+											id={entry.id}
+											label={entry.label}
+											{...{ dateFormat, timeFormat }}
+										/>
+									) : null}
+									{canSaveToQuickLog && entry.ownsListOnlyItem ? (
+										<SaveToQuickLogButton householdId={householdId} presetId={entry.presetId} />
+									) : null}
 								</div>
 							</TableCell>
 							<TableCell className="text-right text-sm text-muted-foreground sm:hidden">
@@ -184,9 +220,13 @@ export const AssignedTaskTable = ({
 							</TableCell>
 							<TableCell className="hidden sm:table-cell">
 								<div className="flex flex-wrap items-center gap-2 text-sm">
-									<Badge variant="secondary">{entry.isRecurring ? t("Recurring") : t("One-off")}</Badge>
+									<Badge variant="secondary">
+										{entry.isScheduled ? t("Calendar schedule") : entry.isRecurring ? t("Recurring") : t("One-off")}
+									</Badge>
 									<span className="text-muted-foreground">
-										{entry.isRecurring ? formatCadenceInterval(entry.cadenceIntervalMinutes, t) : t("None")}
+										{entry.isRecurring || entry.isScheduled
+											? formatCadenceInterval(entry.cadenceIntervalMinutes, t)
+											: t("None")}
 									</span>
 								</div>
 							</TableCell>

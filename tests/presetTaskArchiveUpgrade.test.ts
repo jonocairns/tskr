@@ -39,20 +39,11 @@ test("Quick log archive migration preserves tasks, orders, logs and unrelated sc
 		await db.household.create({ data: { id: "home", name: "Home", createdById: "creator" } });
 
 		await db.$executeRaw`INSERT INTO "PresetTask" ("id", "householdId", "createdById", "label", "bucket", "isShared", "updatedAt") VALUES ('preset', 'home', 'creator', 'Bins', 'QUICK', true, CURRENT_TIMESTAMP)`;
-		await db.assignedTask.create({
-			data: {
-				id: "task",
-				householdId: "home",
-				presetId: "preset",
-				assignedToId: "creator",
-				cadenceTarget: 1,
-				cadenceIntervalMinutes: 1440,
-			},
-		});
+		await db.$executeRaw`INSERT INTO "AssignedTask" ("id", "householdId", "presetId", "assignedToId", "cadenceTarget", "cadenceIntervalMinutes") VALUES ('task', 'home', 'preset', 'creator', 1, 1440)`;
 		await db.presetTaskOrder.create({
 			data: { householdId: "home", userId: "creator", presetId: "preset", sortOrder: 2 },
 		});
-		const beforeTasks = await db.assignedTask.findMany();
+		const beforeTasks = await db.$queryRaw`SELECT * FROM "AssignedTask"`;
 		const beforeOrders = await db.presetTaskOrder.findMany();
 		const log = await db.pointLog.create({
 			data: {
@@ -68,12 +59,13 @@ test("Quick log archive migration preserves tasks, orders, logs and unrelated sc
 		const beforeSchema = await unrelatedSchema();
 		const beforeIndexes = await presetTaskIndexes();
 		await db.$disconnect();
-		deploy();
+		cpSync(join("prisma/migrations", migration), join(oldMigrations, migration), { recursive: true });
+		deploy(config);
 		expect(await db.$queryRaw`SELECT * FROM "PresetTask"`).toEqual(
 			beforeTask.map((task) => ({ ...task, archivedAt: null })),
 		);
 
-		expect(await db.assignedTask.findMany()).toEqual(beforeTasks);
+		expect(await db.$queryRaw`SELECT * FROM "AssignedTask"`).toEqual(beforeTasks);
 		expect(await db.presetTaskOrder.findMany()).toEqual(beforeOrders);
 		expect(await db.pointLog.findUniqueOrThrow({ where: { id: log.id } })).toEqual(log);
 		expect(await unrelatedSchema()).toEqual(beforeSchema);

@@ -1,5 +1,6 @@
 import { PageHeader } from "@/components/PageHeader";
 import { PageShell } from "@/components/PageShell";
+import { NotificationPreferences } from "@/components/settings/NotificationPreferences";
 import { SettingsContent } from "@/components/settings/SettingsContent";
 import { isGoogleAuthEnabled } from "@/lib/authConfig";
 import { DEFAULT_LANGUAGE } from "@/lib/i18nConfig";
@@ -31,6 +32,7 @@ export default async function SettingsPage({ params }: Props) {
 				household={{ id: householdId, role: membership.role }}
 			/>
 			<SettingsContent user={session.user} googleEnabled={googleEnabled} householdId={householdId} />
+			<NotificationPreferences key={householdId} householdId={householdId} />
 		</PageShell>
 	);
 }

@@ -11,6 +11,7 @@ import { getVisiblePresetWhere } from "@/lib/presetVisibility";
 import { prisma } from "@/lib/prisma";
 import { broadcastPush, isPushConfigured } from "@/lib/push";
 import { releaseRewardAllocations } from "@/lib/rewardMonthlyAllowances";
+import { getTaskUrgency } from "@/lib/taskTiming";
 import { DEFAULT_TIME_ZONE } from "@/lib/timeZones";
 import {
 	ensureAssignedTaskCapacity,
@@ -18,7 +19,8 @@ import {
 	hasAssignedTaskCapacity,
 	lockAssignedTask,
 } from "@/server/assignedTaskState";
-import { notifyTaskCompleted, writePresetCompletion } from "@/server/presetCompletion";
+import { findTaskCompletionCandidates, notifyTaskCompleted, writePresetCompletion } from "@/server/presetCompletion";
+import { materializeHouseholdTaskOccurrences } from "@/server/taskSchedules";
 import { householdProcedure, protectedProcedure, router } from "@/server/trpc";
 
 const presetSchema = z
@@ -106,7 +108,7 @@ export const logsRouter = router({
 						icon: "/icon-192.png",
 						badge: "/icon-192.png",
 					},
-					{ householdId, excludeUserId: userId },
+					{ householdId, excludeUserId: userId, householdActivity: true },
 				);
 			} catch (error) {
 				console.error("[push] notify failed", error);
@@ -156,33 +158,14 @@ export const logsRouter = router({
 							throw new TRPCError({ code: "BAD_REQUEST", message: "Unknown quick log task" });
 						}
 						const at = new Date();
-						const candidates = preset.isShared
-							? await tx.assignedTask.findMany({
-									where: {
-										householdId,
-										presetId: preset.id,
-										status: "ACTIVE",
-										archivedAt: null,
-										assignedAt: { lte: at },
-									},
-									include: {
-										assignedTo: { select: { name: true, email: true } },
-										household: { select: { timeZone: true } },
-									},
-									orderBy: [{ assignedAt: "asc" }, { id: "asc" }],
-								})
-							: [];
+						const scope = { householdId, presetId: preset.id, at };
+						if (preset.isShared) await materializeHouseholdTaskOccurrences(tx, scope);
+						const candidates = preset.isShared ? await findTaskCompletionCandidates(tx, scope) : [];
+						const priority = (task: (typeof candidates)[number]) =>
+							task.assignedToId === userId ? 0 : task.assignedToId === null ? 1 : 2;
+						candidates.sort((a, b) => priority(a) - priority(b) || getTaskUrgency(a) - getTaskUrgency(b));
 						let target: (typeof candidates)[number] | null = null;
-						const summary = (task: (typeof candidates)[number]) => ({
-							id: task.id,
-							label: preset.label,
-							assigneeName:
-								task.assignedToId !== userId ? (task.assignedTo?.name ?? task.assignedTo?.email ?? null) : null,
-						});
-						const own = candidates.filter((task) => task.assignedToId === userId);
-						const open = candidates.filter((task) => task.assignedToId === null);
-						const others = candidates.filter((task) => task.assignedToId !== null && task.assignedToId !== userId);
-						for (const task of [...own, ...open, ...others]) {
+						for (const task of candidates) {
 							if (
 								await hasAssignedTaskCapacity({
 									tx,
@@ -207,7 +190,16 @@ export const logsRouter = router({
 						return {
 							entry,
 							target: target ? { ...target, preset } : null,
-							countedTowards: target ? summary(target) : null,
+							countedTowards: target
+								? {
+										id: target.id,
+										label: preset.label,
+										assigneeName:
+											target.assignedToId !== userId
+												? (target.assignedTo?.name ?? target.assignedTo?.email ?? null)
+												: null,
+									}
+								: null,
 						};
 					});
 					if (result.target) {
@@ -259,10 +251,10 @@ export const logsRouter = router({
 				status,
 			});
 		} catch (error) {
-			console.error("[logs:create]", error);
 			if (error instanceof TRPCError) {
 				throw error;
 			}
+			console.error("[logs:create]", error);
 			throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Failed to log task" });
 		}
 	}),
@@ -366,6 +358,7 @@ export const logsRouter = router({
 						householdId: log.householdId,
 						// Resubmitting preserves the original completion's cadence window.
 						at: log.createdAt,
+						resubmitting: true,
 						timeZone: task.household.timeZone ?? DEFAULT_TIME_ZONE,
 					});
 				}

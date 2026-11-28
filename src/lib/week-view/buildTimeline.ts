@@ -55,6 +55,7 @@ export type WeekViewCompletedEntry = {
 	assignedTaskId: string | null;
 	assignedTo: WeekViewMember | null;
 	completedBy: WeekViewMember;
+	saveToQuickLogPresetId: string | null;
 };
 
 export type WeekViewTimelineEntry = WeekViewCompletedEntry;
@@ -68,11 +69,14 @@ type CompletedLogRecord = {
 	createdAt: Date;
 	assignedTaskId: string | null;
 	assignedTask: { assignedTo: WeekViewMember | null } | null;
+	occurrenceAssigneeSnapshot?: { assignedTo: WeekViewMember | null } | null;
+	preset: { id: string; createdById: string | null; archivedAt: Date | null; showInQuickLog: boolean } | null;
 	user: WeekViewMember;
 };
 
 type BuildWeekViewTimelineInput = {
 	completedLogs: CompletedLogRecord[];
+	saveToQuickLogForUserId?: string;
 };
 
 const isDurationKey = (bucket: string): bucket is DurationKey => DURATION_KEYS.includes(bucket as DurationKey);
@@ -143,7 +147,7 @@ const resolveCompletedStatus = (status: string) => {
 	throw new Error(`Unexpected week-view completed log status: ${status}`);
 };
 
-const buildCompletedEntries = (completedLogs: CompletedLogRecord[]) => {
+const buildCompletedEntries = ({ completedLogs, saveToQuickLogForUserId }: BuildWeekViewTimelineInput) => {
 	return completedLogs.map<WeekViewCompletedEntry>((log) => ({
 		id: log.id,
 		type: "completed",
@@ -153,8 +157,15 @@ const buildCompletedEntries = (completedLogs: CompletedLogRecord[]) => {
 		status: resolveCompletedStatus(log.status),
 		bucket: resolveBucket(log.duration),
 		assignedTaskId: log.assignedTaskId,
-		assignedTo: log.assignedTask?.assignedTo ?? null,
+		assignedTo: (log.occurrenceAssigneeSnapshot ?? log.assignedTask)?.assignedTo ?? null,
 		completedBy: log.user,
+		saveToQuickLogPresetId:
+			log.assignedTaskId &&
+			log.preset?.showInQuickLog === false &&
+			log.preset.archivedAt === null &&
+			log.preset.createdById === saveToQuickLogForUserId
+				? log.preset.id
+				: null,
 	}));
 };
 
@@ -169,8 +180,8 @@ const compareTimelineEntries = (left: WeekViewTimelineEntry, right: WeekViewTime
 	return left.id.localeCompare(right.id);
 };
 
-const buildWeekViewTimeline = ({ completedLogs }: BuildWeekViewTimelineInput) => {
-	const completedEntries = buildCompletedEntries(completedLogs);
+const buildWeekViewTimeline = (input: BuildWeekViewTimelineInput) => {
+	const completedEntries = buildCompletedEntries(input);
 	const timeline = completedEntries.sort(compareTimelineEntries);
 	const pendingCount = completedEntries.filter((entry) => entry.status === "PENDING").length;
 	const approvedPoints = completedEntries

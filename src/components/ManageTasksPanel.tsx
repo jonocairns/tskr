@@ -12,10 +12,18 @@ type ManageTasksPanelProps = Omit<
 	"existingTasks" | "onTaskAdded" | "onViewTask"
 > & {
 	tasks: ComponentProps<typeof AssignedTasksManager>["initialTasks"];
+	timingFormats?: ComponentProps<typeof AssignedTasksManager>["timingFormats"];
 };
 
 // Links the add form to the task list so a newly added row is briefly highlighted and can be revealed.
-export const ManageTasksPanel = ({ householdId, members, presets, tasks, currentUserId }: ManageTasksPanelProps) => {
+export const ManageTasksPanel = ({
+	householdId,
+	members,
+	presets,
+	tasks,
+	currentUserId,
+	timingFormats,
+}: ManageTasksPanelProps) => {
 	const [highlightTaskId, setHighlightTaskId] = useState<string | null>(null);
 	const [revealRequest, setRevealRequest] = useState<{ id: string; count: number } | null>(null);
 	const highlightVisible = highlightTaskId !== null && tasks.some((task) => task.id === highlightTaskId);
@@ -51,6 +59,7 @@ export const ManageTasksPanel = ({ householdId, members, presets, tasks, current
 			<AssignedTasksManager
 				householdId={householdId}
 				initialTasks={tasks}
+				timingFormats={timingFormats}
 				members={members}
 				highlightTaskId={highlightTaskId}
 				revealRequest={revealRequest}

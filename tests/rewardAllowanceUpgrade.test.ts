@@ -11,27 +11,30 @@ import { releaseRewardAllocations } from "@/lib/rewardMonthlyAllowances";
 const directory = mkdtempSync(join(tmpdir(), "tskr-upgrade-"));
 const databaseUrl = `file:${join(directory, "upgrade.db")}`;
 const migrationName = "20261101000000_monthly_reward_allowances";
+const migrations = "prisma/migrations";
+const oldMigrations = join(directory, "migrations");
+const configPath = join(directory, "prisma.config.ts");
 const db = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url: databaseUrl }) });
 const now = new Date("2027-01-15T00:00:00Z");
-const deploy = (config?: string) =>
+const deploy = () =>
 	execFileSync(
 		process.execPath,
-		[require.resolve("prisma/build/index.js"), "migrate", "deploy", ...(config ? ["--config", config] : [])],
+		[require.resolve("prisma/build/index.js"), "migrate", "deploy", "--config", configPath],
 		{ env: { ...process.env, DATABASE_URL: databaseUrl }, stdio: "pipe" },
 	);
 
 beforeAll(() => {
-	const oldMigrations = join(directory, "migrations");
 	mkdirSync(oldMigrations);
-	for (const name of readdirSync("prisma/migrations")) {
-		if (name !== migrationName) cpSync(join("prisma/migrations", name), join(oldMigrations, name), { recursive: true });
+	for (const name of readdirSync(migrations)) {
+		if (name < migrationName || name === "migration_lock.toml") {
+			cpSync(join(migrations, name), join(oldMigrations, name), { recursive: true });
+		}
 	}
-	const configPath = join(directory, "prisma.config.ts");
 	writeFileSync(
 		configPath,
 		`export default ${JSON.stringify({ schema: resolve("prisma/schema.prisma"), migrations: { path: oldMigrations }, datasource: { url: databaseUrl } })};`,
 	);
-	deploy(configPath);
+	deploy();
 }, 30000);
 
 afterAll(async () => {
@@ -119,6 +122,7 @@ test("a real old-schema SQLite database upgrades without changing rules, availab
 		_sum: { points: true },
 	});
 	expect(points._sum.points).toBe(300);
+	cpSync(join(migrations, migrationName), join(oldMigrations, migrationName), { recursive: true });
 	deploy();
 	deploy(); // Deploy/restarts cannot reset a grant or settings.
 	const home = await db.household.findUniqueOrThrow({

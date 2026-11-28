@@ -13,6 +13,8 @@ jest.mock("@/components/task-actions/Context", () => ({
 }));
 jest.mock("@/lib/trpc/react", () => ({
 	trpc: {
+		useUtils: () => ({ logs: { invalidate: jest.fn() } }),
+		logs: { updateStatus: { useMutation: () => ({ mutate: jest.fn() }) } },
 		assignedTasks: {
 			complete: {
 				useMutation: (options: typeof mockCompletionOptions) => {
@@ -22,6 +24,7 @@ jest.mock("@/lib/trpc/react", () => ({
 			},
 		},
 		presets: {
+			saveToQuickLog: { useMutation: () => ({ mutate: jest.fn(), isPending: false }) },
 			usage: {
 				useQuery: (input: unknown, options: unknown) => {
 					mockUsageQuery(input, options);
@@ -64,12 +67,14 @@ let root: Root;
 const entry = (group: AssignedTaskEntry["group"], overrides: Partial<AssignedTaskEntry> = {}) => ({
 	id: group,
 	assignedToOther: group === "others",
+	assigneeId: null,
 	group,
 	label: group,
 	assigneeLabel: "Sam",
 	state: "available" as const,
 	pendingCompleters: [],
 	presetId: "preset",
+	ownsListOnlyItem: false,
 	bucket: "QUICK" as const,
 	points: 3,
 	assignedAt: "2024-01-01T00:00:00.000Z",

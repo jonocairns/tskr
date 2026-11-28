@@ -26,6 +26,36 @@ const getTranslatedAppError = (code: AppErrorCode, t: Translator) => {
 	switch (code) {
 		case "INVALID_INPUT":
 			return t("INVALID_INPUT");
+		case "TASK_TIMING_ORDER":
+			return t("Check the order of the task times.");
+		case "TASK_TIMING_PAST_CUTOFF":
+			return t("This occurrence closes before that time. Set Expires at to keep it open longer.");
+		case "TASK_TIMING_NEEDS_TIME":
+			return t("Add at least one of By, At or Show on To do.");
+		case "TASK_TIMING_OUTSIDE_INTERVAL":
+			return t("Keep the task times within one repeat interval.");
+		case "TASK_TIMING_PAST":
+			return t("Choose a future time for the series.");
+		case "TASK_TIMING_INTERVAL_REQUIRED":
+			return t("Choose a repeat interval.");
+		case "TASK_TIMING_SERIES_CHANGED":
+			return t("The next occurrence changed. Reopen task details.");
+		case "TASK_TIMING_NO_UPCOMING":
+			return t("There is no upcoming occurrence to edit.");
+		case "TASK_TIMING_LOCKED":
+			return t("This task can't be rescheduled.");
+		case "TASK_TIMING_UNAVAILABLE":
+			return t("This task has changed. Reopen task details and try again.");
+		case "TASK_TIMING_NOT_REASSIGNABLE":
+			return t("This occurrence can't be reassigned.");
+		case "TASK_TIMING_NOT_SKIPPABLE":
+			return t("This occurrence can't be skipped.");
+		case "TASK_TIMING_MEMBERS":
+			return t("Choose current household members.");
+		case "TASK_TIMING_REMINDER_NEEDS_DEADLINE":
+			return t("Add a By time to set a reminder before the deadline.");
+		case "TASK_TIMING_REMINDER_NEEDS_RECIPIENT":
+			return t("Choose a current member to receive this reminder.");
 		case "UNAUTHORIZED":
 			return t("UNAUTHORIZED");
 		case "FORBIDDEN":

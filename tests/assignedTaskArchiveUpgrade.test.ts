@@ -11,15 +11,15 @@ test("archive migration upgrades existing tasks additively and preserves log lin
 	const db = new PrismaClient({ adapter: new PrismaBetterSqlite3({ url: databaseUrl }) });
 	const migration = readdirSync("prisma/migrations").find((name) => name.endsWith("_archive_assigned_tasks"));
 	if (!migration) throw new Error("Archive migration missing");
-	const deploy = (config?: string) =>
+	const deploy = (config: string) =>
 		execFileSync(
 			process.execPath,
-			[require.resolve("prisma/build/index.js"), "migrate", "deploy", ...(config ? ["--config", config] : [])],
+			[require.resolve("prisma/build/index.js"), "migrate", "deploy", "--config", config],
 			{ env: { ...process.env, DATABASE_URL: databaseUrl }, stdio: "pipe" },
 		);
 	const unrelatedSchema = () => db.$queryRaw`
 		SELECT type, name, tbl_name, sql FROM sqlite_master
-		WHERE tbl_name NOT IN ('AssignedTask', 'PresetTask') AND name NOT LIKE 'sqlite_%' ORDER BY type, name`;
+		WHERE tbl_name != 'AssignedTask' AND name NOT LIKE 'sqlite_%' ORDER BY type, name`;
 	try {
 		const oldMigrations = join(directory, "migrations");
 		mkdirSync(oldMigrations);
@@ -35,17 +35,7 @@ test("archive migration upgrades existing tasks additively and preserves log lin
 		deploy(config);
 		await db.user.create({ data: { id: "creator" } });
 		await db.household.create({ data: { id: "home", name: "Home", createdById: "creator" } });
-		await db.presetTask.create({
-			select: { id: true },
-			data: {
-				id: "preset",
-				householdId: "home",
-				createdById: "creator",
-				label: "Bins",
-				bucket: "QUICK",
-				isShared: true,
-			},
-		});
+		await db.$executeRaw`INSERT INTO "PresetTask" ("id", "householdId", "createdById", "label", "bucket", "isShared", "updatedAt") VALUES ('preset', 'home', 'creator', 'Bins', 'QUICK', true, CURRENT_TIMESTAMP)`;
 		// The generated client knows archivedAt, but the pre-upgrade database does not.
 		await db.$executeRaw`INSERT INTO "AssignedTask" ("id", "householdId", "presetId", "assignedToId", "cadenceTarget", "cadenceIntervalMinutes") VALUES ('task', 'home', 'preset', 'creator', 1, 1440)`;
 		const log = await db.pointLog.create({
@@ -57,11 +47,17 @@ test("archive migration upgrades existing tasks additively and preserves log lin
 			Array<{ name: string }>
 		>`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'AssignedTask' ORDER BY name`;
 		await db.$disconnect();
-		deploy();
+		cpSync(join("prisma/migrations", migration), join(oldMigrations, migration), { recursive: true });
+		deploy(config);
 		expect(await db.$queryRaw`SELECT * FROM "AssignedTask"`).toEqual(
 			beforeTask.map((task) => ({ ...task, archivedAt: null })),
 		);
-		expect(await db.assignedTask.findUniqueOrThrow({ where: { id: "task" } })).toMatchObject({
+		expect(
+			await db.assignedTask.findUniqueOrThrow({
+				where: { id: "task" },
+				select: { archivedAt: true, assignedToId: true },
+			}),
+		).toMatchObject({
 			archivedAt: null,
 			assignedToId: "creator",
 		});
