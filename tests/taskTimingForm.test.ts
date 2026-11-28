@@ -45,9 +45,30 @@ describe("default opening", () => {
 		expect(withDefaultOpening({ ...byOnly, show: "2026-01-06T18:00" }, true).show).toBe("2026-01-06T18:00");
 	});
 
-	it("follows an edited By date when the visibility field is left empty", () => {
+	it("lets a series follow an edited By date when the visibility field is left empty", () => {
 		expect(withDefaultOpening({ ...byOnly, show: null, by: "2026-01-08T07:00" }, true).show).toBe("2026-01-08T00:00");
 		expect(withDefaultOpening({ show: null, at: null, by: null, expires: null }, true).show).toBeNull();
+	});
+
+	it("keeps an occurrence's opening when its deadline moves later", () => {
+		const kept = byOnly.show;
+		expect(withDefaultOpening({ ...byOnly, show: null }, true, kept)).toEqual(byOnly);
+		expect(withDefaultOpening({ ...byOnly, show: null, by: "2026-01-08T09:00" }, true, kept).show).toBe(kept);
+		expect(withDefaultOpening({ ...byOnly, show: null, at: "2026-01-07T00:00" }, true, kept).show).toBe(kept);
+	});
+
+	it("moves an occurrence's opening only when it would come after the new time", () => {
+		const kept = byOnly.show;
+		expect(withDefaultOpening({ ...byOnly, show: null, by: "2026-01-06T09:00" }, true, kept).show).toBe(
+			"2026-01-06T00:00",
+		);
+		expect(
+			withDefaultOpening({ show: null, at: "2026-01-05T18:00", by: "2026-01-08T09:00", expires: null }, true, kept)
+				.show,
+		).toBe("2026-01-05T00:00");
+		// Removing the deadline leaves the opening it already had.
+		expect(withDefaultOpening({ show: null, at: null, by: null, expires: null }, true, kept).show).toBe(kept);
+		expect(withDefaultOpening({ ...byOnly, show: "2026-01-06T18:00" }, true, kept).show).toBe("2026-01-06T18:00");
 	});
 
 	it("leaves a one-off's midnight visibility as entered", () => {

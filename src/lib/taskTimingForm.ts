@@ -13,11 +13,18 @@ export const foldDefaultOpening = (local: TaskTimingInput, scheduled: boolean) =
 		? { ...local, show: null }
 		: local;
 
-// Send the default the server would derive, so an untouched form resubmits exactly what was stored.
-export const withDefaultOpening = (timing: TaskTimingInput, scheduled: boolean) =>
-	scheduled && !timing.show ? { ...timing, show: getDefaultScheduleOpening(timing) } : timing;
+// An empty visibility field on calendar work resolves to the opening the server would derive. One occurrence keeps
+// the opening it already has (`keptOpening`), so moving its deadline does not hide open work or shift its cutoff. That
+// opening gives way to the default only once it would fall after the new At or By time.
+export const withDefaultOpening = (timing: TaskTimingInput, scheduled: boolean, keptOpening: string | null = null) => {
+	if (!scheduled || timing.show) return timing;
+	const { at, by } = timing;
+	// Local date-times in one format compare in time order.
+	const keeps = keptOpening && !(at && keptOpening > at) && !(by && keptOpening > by);
+	return { ...timing, show: keeps ? keptOpening : getDefaultScheduleOpening(timing) };
+};
 
-// A half-typed draft is rejected as a bad request; anything else is worth telling the member about.
+// The server rejects a draft it cannot resolve as a bad request, with a message written for the member.
 export const isDraftRejection = (error: unknown) =>
 	typeof error === "object" &&
 	error !== null &&

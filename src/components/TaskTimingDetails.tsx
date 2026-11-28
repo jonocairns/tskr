@@ -14,7 +14,12 @@ import { formatCadenceInterval } from "@/lib/assignedTasksCadence";
 import type { DateFormat, TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import { reminderInputSchema } from "@/lib/taskReminders";
-import { TASK_SCHEDULE_INTERVALS, type TaskScheduleInterval, type TaskTimingInput } from "@/lib/taskTiming";
+import {
+	TASK_SCHEDULE_INTERVALS,
+	type TaskScheduleInterval,
+	type TaskTimingInput,
+	taskTimingSchema,
+} from "@/lib/taskTiming";
 import {
 	createLatestRunner,
 	foldDefaultOpening,
@@ -216,14 +221,16 @@ const TimingForm = ({
 	const shown = foldDefaultOpening(local, scheduled);
 	const [values, setValues] = useState(shown);
 	const [moreOpen, setMoreOpen] = useState(hasMoreTiming(shown));
+	// One occurrence keeps its stored opening while the field stays empty; a series follows its At or By date.
+	const keptOpening = scope === "occurrence" && shown.show === null ? local.show : null;
 	const canEditTiming = series || occurrence?.canEdit;
 	const canReassign = scope === "occurrence" && occurrence?.assignment?.canReassign;
 	const canEditReminder = series || flexible || occurrence?.canSetReminder;
 	const validRotation = !series || !rotation || rotation.length >= 2;
 	const rotationChanged = series && JSON.stringify(rotation) !== JSON.stringify(initialRotation);
 	const reassigned = scope === "occurrence" && override?.memberId !== initialOverride?.memberId;
-	const hasEdit =
-		validRotation && (canEditTiming || (canReassign && reassigned) || (canEditReminder && reminderChanged));
+	const canChange = canEditTiming || (canReassign && reassigned) || (canEditReminder && reminderChanged);
+	const hasEdit = validRotation && canChange;
 	const previewTiming = preview === undefined ? initial?.timing : preview?.timing;
 	const previewZone =
 		previewTiming && "timeZone" in previewTiming && typeof previewTiming.timeZone === "string"
@@ -234,12 +241,16 @@ const TimingForm = ({
 			? details.series?.following
 			: preview?.following
 		: details.following;
-	const noteId = scheduled && canEditTiming && !values.by && !values.at && !values.show ? `${fieldId}-note` : null;
+	const emptyShow = withDefaultOpening({ ...values, show: null }, scheduled, keptOpening).show;
+	const noteId =
+		scheduled && canEditTiming && !values.by && !values.at && !values.show && !emptyShow ? `${fieldId}-note` : null;
 	const showHint = values.show
 		? null
-		: scheduled
-			? t("Shows from midnight on the day of its At or By time.")
-			: t("Shows on To do straight away.");
+		: !scheduled
+			? t("Shows on To do straight away.")
+			: keptOpening && emptyShow === keptOpening && occurrence?.timing.availableAt
+				? t("Shows {{when}}, as it does now.", { when: when(occurrence.timing.availableAt) })
+				: t("Shows from midnight on the day of its At or By time.");
 	const expiresHint = values.expires
 		? null
 		: series
@@ -276,6 +287,7 @@ const TimingForm = ({
 				? withDefaultOpening(
 						{ show: field("show"), at: field("at"), by: field("by"), expires: field("expires") },
 						scheduled,
+						keptOpening,
 					)
 				: local,
 			interval,
@@ -292,15 +304,21 @@ const TimingForm = ({
 		latestSummary.current = async () => {
 			const form = formRef.current;
 			// With nothing to save, the saved timing is still the right summary.
-			if (!form || !hasEdit) return { preview: undefined, error: null };
-			const input = readInput(form);
-			if (!input) return { preview: null, error: null };
+			if (!form || !canChange) return { preview: undefined, error: null };
+			const input = validRotation ? readInput(form) : null;
+			// A year still being typed is a complete but unusable value.
+			if (!input || !taskTimingSchema.safeParse(input.timing).success) return { preview: null, error: null };
 			try {
 				// Each pause asks once: the shared defaults would retry a rejected draft and reuse an older answer.
 				const preview = await utils.assignedTasks.previewTiming.fetch(input, { retry: false, staleTime: 0 });
 				return { preview, error: null };
 			} catch (error) {
-				if (isDraftRejection(error)) return { preview: null, error: null };
+				if (isDraftRejection(error)) {
+					// The note under By already asks for a time.
+					const { show, at, by } = input.timing;
+					const needsTime = scheduled && !show && !at && !by;
+					return { preview: null, error: needsTime || !(error instanceof Error) ? null : error.message };
+				}
 				const message = error instanceof Error && "data" in error && error.data ? error.message : null;
 				return {
 					preview: null,
@@ -398,7 +416,10 @@ const TimingForm = ({
 							assigneeId={occurrence.assignment.assigneeId}
 							initialOverride={initialOverride}
 							value={override}
-							onChange={setOverride}
+							onChange={(value) => {
+								setOverride(value);
+								refreshPreview();
+							}}
 						/>
 					) : null}
 				</fieldset>
@@ -425,7 +446,7 @@ const TimingForm = ({
 						<TimingField
 							id={`${fieldId}-by`}
 							name="by"
-							label={t("By (optional)")}
+							label={scheduled ? t("By") : t("By (optional)")}
 							defaultValue={shown.by}
 							noteId={noteId}
 						/>
@@ -434,20 +455,20 @@ const TimingForm = ({
 								{t("Add at least one of By, At or Show on To do.")}
 							</p>
 						) : null}
-						<details className="grid gap-2" open={moreOpen} onToggle={(event) => setMoreOpen(event.currentTarget.open)}>
+						<details open={moreOpen} onToggle={(event) => setMoreOpen(event.currentTarget.open)}>
 							<summary className="w-fit cursor-pointer text-sm text-muted-foreground">{t("More timing")}</summary>
 							<div className="grid gap-2 pt-2">
 								<TimingField
 									id={`${fieldId}-at`}
 									name="at"
-									label={t("At (optional)")}
+									label={scheduled ? t("At") : t("At (optional)")}
 									defaultValue={shown.at}
 									noteId={noteId}
 								/>
 								<TimingField
 									id={`${fieldId}-show`}
 									name="show"
-									label={t("Show on To do (optional)")}
+									label={scheduled ? t("Show on To do") : t("Show on To do (optional)")}
 									defaultValue={shown.show}
 									hint={showHint}
 									noteId={noteId}
