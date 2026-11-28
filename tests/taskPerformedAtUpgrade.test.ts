@@ -146,7 +146,12 @@ test("the performed time and completion repeat migrations preserve old task link
 		});
 		const performedAt = new Date("2026-11-24T06:00:00Z");
 		const dueAt = new Date("2026-11-24T11:00:00Z");
-		for (const id of ["known", "ambiguous"]) {
+		for (const { id, waiting, ambiguous } of [
+			{ id: "known", waiting: false, ambiguous: false },
+			{ id: "ambiguous", waiting: false, ambiguous: true },
+			{ id: "waiting", waiting: true, ambiguous: false },
+			{ id: "ambiguous-waiting", waiting: true, ambiguous: true },
+		]) {
 			const repeat = {
 				householdId: "home",
 				presetId: "preset",
@@ -155,19 +160,32 @@ test("the performed time and completion repeat migrations preserve old task link
 				repeatAfterCompletion: true,
 				assignedAt: new Date("2026-11-23T00:00:00Z"),
 			};
-			await db.assignedTask.create({ data: { ...repeat, id, cadenceEndsAt: dueAt } });
+			await db.assignedTask.create({ data: { ...repeat, id, cadenceEndsAt: waiting ? null : dueAt } });
 			await db.assignedTask.create({
-				data: { ...repeat, id: `${id}-next`, completionRepeatFromId: id, availableAt: dueAt, dueAt },
+				data: {
+					...repeat,
+					id: `${id}-next`,
+					completionRepeatFromId: id,
+					status: waiting ? "WAITING_FOR_COMPLETION" : "ACTIVE",
+					availableAt: dueAt,
+					dueAt,
+				},
 			});
 			const completion = { householdId: "home", userId: "user", points: 3, description: "Vacuum" };
 			await db.pointLog.createMany({
 				data: [
-					{ ...completion, id: `${id}-current`, assignedTaskId: id, status: "PENDING", performedAt },
-					...(id === "ambiguous"
-						? [
-								{ ...completion, id: "previous", assignedTaskId: id, status: "REJECTED" as const },
-								{ ...completion, id: "following", assignedTaskId: `${id}-next`, status: "PENDING" as const },
-							]
+					{
+						...completion,
+						id: `${id}-current`,
+						assignedTaskId: id,
+						status: waiting ? "REJECTED" : "PENDING",
+						performedAt,
+					},
+					...(ambiguous
+						? [{ ...completion, id: `${id}-previous`, assignedTaskId: id, status: "REJECTED" as const }]
+						: []),
+					...(ambiguous && !waiting
+						? [{ ...completion, id: "following", assignedTaskId: `${id}-next`, status: "PENDING" as const }]
 						: []),
 				],
 			});
@@ -187,28 +205,34 @@ test("the performed time and completion repeat migrations preserve old task link
 			after.map((log) => ({ ...log, completionRepeatDueAt: null })),
 		);
 		const legacyLogs = await db.pointLog.findMany({
-			where: { id: { in: ["known-current", "ambiguous-current", "previous", "following"] } },
+			where: { id: { notIn: ["claim", "work"] } },
 			select: { id: true, assignedTaskId: true, completionRepeatDueAt: true },
 			orderBy: { id: "asc" },
 		});
 		expect(legacyLogs).toEqual([
 			{ id: "ambiguous-current", assignedTaskId: "ambiguous", completionRepeatDueAt: null },
+			{ id: "ambiguous-previous", assignedTaskId: "ambiguous", completionRepeatDueAt: null },
+			{ id: "ambiguous-waiting-current", assignedTaskId: "ambiguous-waiting", completionRepeatDueAt: null },
+			{ id: "ambiguous-waiting-previous", assignedTaskId: "ambiguous-waiting", completionRepeatDueAt: null },
 			{ id: "following", assignedTaskId: "ambiguous-next", completionRepeatDueAt: null },
 			{ id: "known-current", assignedTaskId: "known", completionRepeatDueAt: dueAt },
-			{ id: "previous", assignedTaskId: "ambiguous", completionRepeatDueAt: null },
+			{ id: "waiting-current", assignedTaskId: "waiting", completionRepeatDueAt: dueAt },
 		]);
-		const next = () => db.assignedTask.findUniqueOrThrow({ where: { completionRepeatFromId: "known" } });
 		await logsFor("approver").updateStatus({ id: "known-current", action: "reject" });
-		expect(await next()).toMatchObject({ id: "known-next", status: "WAITING_FOR_COMPLETION", dueAt });
 		await db.household.update({ where: { id: "home" }, data: { timeZone: "America/Los_Angeles" } });
-		await logsFor("user").updateStatus({ id: "known-current", action: "resubmit" });
-		expect(await next()).toMatchObject({ id: "known-next", status: "ACTIVE", availableAt: dueAt, dueAt });
-		expect(await db.pointLog.findUniqueOrThrow({ where: { id: "known-current" } })).toMatchObject({
-			status: "PENDING",
-			assignedTaskId: "known",
-			performedAt,
-			completionRepeatDueAt: dueAt,
-		});
+		for (const id of ["known", "waiting"]) {
+			const next = () => db.assignedTask.findUniqueOrThrow({ where: { completionRepeatFromId: id } });
+			const logId = `${id}-current`;
+			expect(await next()).toMatchObject({ id: `${id}-next`, status: "WAITING_FOR_COMPLETION", dueAt });
+			await logsFor("user").updateStatus({ id: logId, action: "resubmit" });
+			expect(await next()).toMatchObject({ id: `${id}-next`, status: "ACTIVE", availableAt: dueAt, dueAt });
+			expect(await db.pointLog.findUniqueOrThrow({ where: { id: logId } })).toMatchObject({
+				status: "PENDING",
+				assignedTaskId: id,
+				performedAt,
+				completionRepeatDueAt: dueAt,
+			});
+		}
 		expect(await db.$queryRaw`PRAGMA foreign_key_check`).toEqual([]);
 	} finally {
 		await db.$disconnect();
