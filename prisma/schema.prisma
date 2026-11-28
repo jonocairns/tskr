@@ -342,6 +342,7 @@ model PointLog {
   revertedBy      User?           @relation("RevertedBy", fields: [revertedById], references: [id])
   performedAt     DateTime?
   completionRepeatDueAt DateTime?
+  completionRepeatUpgradeContext Json?
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 

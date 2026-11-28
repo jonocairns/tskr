@@ -23,7 +23,10 @@ const deploy = () =>
 		{ env: { ...process.env, DATABASE_URL: databaseUrl }, stdio: "pipe" },
 	);
 const readLogs = () =>
-	db.pointLog.findMany({ orderBy: { id: "asc" }, omit: { performedAt: true, completionRepeatDueAt: true } });
+	db.pointLog.findMany({
+		orderBy: { id: "asc" },
+		omit: { performedAt: true, completionRepeatDueAt: true, completionRepeatUpgradeContext: true },
+	});
 
 beforeAll(() => {
 	mkdirSync(oldMigrations);

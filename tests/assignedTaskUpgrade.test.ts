@@ -13,11 +13,11 @@ test("nullable-assignee migration preserves seeded tasks, log links, indexes and
 	const migration = "20261114203610_shared_task_board_nullable_assignee";
 	const source = new PrismaClient({
 		adapter: new PrismaBetterSqlite3({ url: sourceUrl }),
-		omit: { pointLog: { performedAt: true, completionRepeatDueAt: true } },
+		omit: { pointLog: { performedAt: true, completionRepeatDueAt: true, completionRepeatUpgradeContext: true } },
 	});
 	const upgraded = new PrismaClient({
 		adapter: new PrismaBetterSqlite3({ url: copyUrl }),
-		omit: { pointLog: { performedAt: true, completionRepeatDueAt: true } },
+		omit: { pointLog: { performedAt: true, completionRepeatDueAt: true, completionRepeatUpgradeContext: true } },
 	});
 	const deploy = (url: string) =>
 		execFileSync(

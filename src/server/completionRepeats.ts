@@ -2,10 +2,11 @@ import "server-only";
 
 import type { AssignedTask, Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { getTaskPerformedAt } from "@/lib/taskPerformedAt";
 import { advanceTaskScheduleLocal } from "@/lib/taskSchedule";
-import { resolveTaskLocal, type TaskScheduleInterval, toTaskLocal } from "@/lib/taskTiming";
+import { resolveTaskLocal, type TaskScheduleInterval, taskScheduleIntervalSchema, toTaskLocal } from "@/lib/taskTiming";
 import { lockAssignedTask } from "@/server/assignedTaskState";
 
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
@@ -26,6 +27,8 @@ const qualifyingCompletion = {
 	revertedAt: null,
 	status: { in: ["PENDING", "APPROVED"] },
 } satisfies Prisma.PointLogWhereInput;
+
+const repeatUpgradeContextSchema = z.object({ timeZone: z.string(), interval: taskScheduleIntervalSchema });
 
 export const canConfigureCompletionRepeat = (task: AssignedTask & { schedule: object | null; logs: unknown[] }) =>
 	task.status === "ACTIVE" &&
@@ -92,6 +95,7 @@ export const reconcileCompletionRepeat = async (tx: TransactionClient, task: Rep
 			createdAt: true,
 			performedAt: true,
 			completionRepeatDueAt: true,
+			completionRepeatUpgradeContext: true,
 			household: { select: { timeZone: true } },
 		},
 	});
@@ -106,9 +110,11 @@ export const reconcileCompletionRepeat = async (tx: TransactionClient, task: Rep
 	if (successor && successor.status !== "WAITING_FOR_COMPLETION") return;
 	let dueAt = completion.completionRepeatDueAt;
 	if (!dueAt) {
-		const { timeZone } = completion.household;
+		const upgradeContext = repeatUpgradeContextSchema.safeParse(completion.completionRepeatUpgradeContext).data;
+		const timeZone = upgradeContext?.timeZone ?? completion.household.timeZone;
+		const interval = upgradeContext?.interval ?? task.cadenceIntervalMinutes;
 		const localDate = toTaskLocal(getTaskPerformedAt(completion), timeZone).slice(0, 10);
-		const nextLocal = advanceTaskScheduleLocal(`${localDate}T00:00`, task.cadenceIntervalMinutes, 1);
+		const nextLocal = advanceTaskScheduleLocal(`${localDate}T00:00`, interval, 1);
 		dueAt = resolveTaskLocal(nextLocal, timeZone);
 		await tx.pointLog.update({ where: { id: completion.id }, data: { completionRepeatDueAt: dueAt } });
 	}

@@ -11,7 +11,7 @@ test("Quick log visibility upgrades existing items without changing order rows o
 	const databaseUrl = `file:${join(directory, "test.db")}`;
 	const db = new PrismaClient({
 		adapter: new PrismaBetterSqlite3({ url: databaseUrl }),
-		omit: { pointLog: { performedAt: true, completionRepeatDueAt: true } },
+		omit: { pointLog: { performedAt: true, completionRepeatDueAt: true, completionRepeatUpgradeContext: true } },
 	});
 	const migrations = "prisma/migrations";
 	const migration = "20261125000000_add_quick_log_visibility";

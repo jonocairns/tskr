@@ -10,7 +10,7 @@ test("archive migration upgrades existing tasks additively and preserves log lin
 	const databaseUrl = `file:${join(directory, "test.db")}`;
 	const db = new PrismaClient({
 		adapter: new PrismaBetterSqlite3({ url: databaseUrl }),
-		omit: { pointLog: { performedAt: true, completionRepeatDueAt: true } },
+		omit: { pointLog: { performedAt: true, completionRepeatDueAt: true, completionRepeatUpgradeContext: true } },
 	});
 	const migration = readdirSync("prisma/migrations").find((name) => name.endsWith("_archive_assigned_tasks"));
 	if (!migration) throw new Error("Archive migration missing");
