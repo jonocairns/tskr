@@ -1066,15 +1066,14 @@ test("tap Undo frees pending capacity and remains allowed after approval, but ex
 
 const emptyTiming = { at: null, by: null, show: null, expires: null };
 
-const withTaskClock = async (date: string, run: () => Promise<void>) => {
+const withTaskClock = async (date: string, run: () => Promise<void>, { fakeTimeouts = false } = {}) => {
 	jest.useFakeTimers({
 		doNotFake: [
 			"nextTick",
 			"queueMicrotask",
 			"setImmediate",
 			"clearImmediate",
-			"setTimeout",
-			"clearTimeout",
+			...(fakeTimeouts ? [] : (["setTimeout", "clearTimeout"] as const)),
 			"setInterval",
 			"clearInterval",
 			"hrtime",
@@ -3763,38 +3762,42 @@ test("a mixed-device recap retry retains the first link and narrows the new link
 });
 
 test("the existing server startup worker sends recaps and individual reminders through the fake transport", async () => {
-	await withTaskClock("2026-11-24T06:00:00Z", async () => {
-		await reminderSetup();
-		await makeTask();
-		await oneOffReminder();
-		await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY" } });
-		jest.setSystemTime(new Date(reminderDue));
+	await withTaskClock(
+		"2026-11-24T06:00:00Z",
+		async () => {
+			await reminderSetup();
+			await makeTask();
+			await oneOffReminder();
+			await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY" } });
+			jest.setSystemTime(new Date(reminderDue));
 
-		const pushConfigured = jest.mocked(isPushConfigured);
-		const transport = jest.mocked(sendSubscriptionPush);
-		const originalTransport = transport.getMockImplementation();
-		pushConfigured.mockReturnValue(true);
-		transport.mockClear().mockResolvedValue("SENT");
-		const previousRuntime = process.env.NEXT_RUNTIME;
-		const previousWorker = process.env.TSKR_SCHEDULED_PUSH_WORKER;
-		process.env.NEXT_RUNTIME = "nodejs";
-		process.env.TSKR_SCHEDULED_PUSH_WORKER = "1";
-		try {
-			await register();
-			const getSentCount = () => prisma.scheduledPushDelivery.count({ where: { status: "SENT" } });
-			const deadline = performance.now() + 2_000;
-			while ((await getSentCount()) < 2 && performance.now() < deadline) {
-				await new Promise<void>((resolve) => setImmediate(resolve));
+			const pushConfigured = jest.mocked(isPushConfigured);
+			const transport = jest.mocked(sendSubscriptionPush);
+			const originalTransport = transport.getMockImplementation();
+			pushConfigured.mockReturnValue(true);
+			transport.mockClear().mockResolvedValue("SENT");
+			const previousRuntime = process.env.NEXT_RUNTIME;
+			const previousWorker = process.env.TSKR_SCHEDULED_PUSH_WORKER;
+			process.env.NEXT_RUNTIME = "nodejs";
+			process.env.TSKR_SCHEDULED_PUSH_WORKER = "1";
+			try {
+				await register();
+				const getSentCount = () => prisma.scheduledPushDelivery.count({ where: { status: "SENT" } });
+				const deadline = performance.now() + 2_000;
+				while ((await getSentCount()) < 2 && performance.now() < deadline) {
+					await new Promise<void>((resolve) => setImmediate(resolve));
+				}
+				expect(await getSentCount()).toBe(2);
+				expect(transport.mock.calls.map(([, payload]) => payload.title)).toEqual(["Task reminder", "Daily task recap"]);
+			} finally {
+				if (previousRuntime === undefined) delete process.env.NEXT_RUNTIME;
+				else process.env.NEXT_RUNTIME = previousRuntime;
+				if (previousWorker === undefined) delete process.env.TSKR_SCHEDULED_PUSH_WORKER;
+				else process.env.TSKR_SCHEDULED_PUSH_WORKER = previousWorker;
+				pushConfigured.mockReturnValue(false);
+				if (originalTransport) transport.mockImplementation(originalTransport);
 			}
-			expect(await getSentCount()).toBe(2);
-			expect(transport.mock.calls.map(([, payload]) => payload.title)).toEqual(["Task reminder", "Daily task recap"]);
-		} finally {
-			if (previousRuntime === undefined) delete process.env.NEXT_RUNTIME;
-			else process.env.NEXT_RUNTIME = previousRuntime;
-			if (previousWorker === undefined) delete process.env.TSKR_SCHEDULED_PUSH_WORKER;
-			else process.env.TSKR_SCHEDULED_PUSH_WORKER = previousWorker;
-			pushConfigured.mockReturnValue(false);
-			if (originalTransport) transport.mockImplementation(originalTransport);
-		}
-	});
+		},
+		{ fakeTimeouts: true },
+	);
 });
