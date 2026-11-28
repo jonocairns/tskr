@@ -41,6 +41,9 @@ export const buildTasksHref = (
 
 export const getTodoTaskAnchor = (taskId: string) => `task-${taskId}`;
 
+export const buildTodoTaskHref = (householdId: string, taskId: string, assigneeId?: string | null) =>
+	`${buildTasksHref(householdId, { userId: assigneeId ?? "all" })}#${encodeURIComponent(getTodoTaskAnchor(taskId))}`;
+
 export const legacyWeekRedirectHref = (householdId: string, searchParams: TasksSearchParams) => {
 	const params = new URLSearchParams();
 	for (const [key, value] of Object.entries(searchParams)) {

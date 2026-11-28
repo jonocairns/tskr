@@ -16,8 +16,8 @@ import { getRecapTaskLogicalKey, isUntimedRecapTask, TASK_RECAP_KIND } from "@/l
 import { getTaskReminderLogicalKey, TASK_REMINDER_KIND } from "@/lib/taskReminders";
 import { readTaskRotation } from "@/server/taskRotations";
 
-export const getTaskSuggestions = (householdId: string) =>
-	prisma.presetTask.findMany({
+export const getTaskSuggestions = (householdId: string, db: Pick<typeof prisma, "presetTask"> = prisma) =>
+	db.presetTask.findMany({
 		where: getSharedPresetWhere(householdId),
 		select: { id: true, label: true },
 		orderBy: [{ label: "asc" }, { id: "asc" }],
@@ -31,6 +31,7 @@ export const getTasksTodoPageData = async ({
 	timeZone,
 	reminderId,
 	reminderSelection,
+	db,
 }: {
 	householdId: string;
 	actingUserId: string;
@@ -39,9 +40,10 @@ export const getTasksTodoPageData = async ({
 	timeZone: string;
 	reminderId?: string | null;
 	reminderSelection?: string;
+	db?: Pick<typeof prisma, "assignedTask">;
 }) => {
 	const [tasks, reminder] = await Promise.all([
-		getHouseholdAssignedTasks(householdId, { now }),
+		getHouseholdAssignedTasks(householdId, { now, db }),
 		reminderId
 			? prisma.scheduledPushDelivery.findFirst({
 					where: {

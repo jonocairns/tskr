@@ -23,6 +23,7 @@ import {
 	requireSharedTaskPreset,
 } from "@/server/assignedTaskCreation";
 import { getAssignedTaskStatus, lockAssignedTask } from "@/server/assignedTaskState";
+import { mcpTaskCredentialsRouter } from "@/server/mcpTaskCredentials";
 import {
 	assertTaskCompletionTarget,
 	getTaskCompletionTarget,
@@ -139,6 +140,8 @@ const buildAssignedTaskData = (
 });
 
 export const assignedTasksRouter = router({
+	mcpCredentials: mcpTaskCredentialsRouter,
+
 	timingDetails: householdProcedure(completeAssignedTaskSchema).query(({ ctx, input }) =>
 		readTaskTimingDetails({ ...input, actor: getTimingActor(ctx) }),
 	),
