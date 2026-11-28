@@ -18,6 +18,7 @@ import { getStartOfWeekInTimeZone } from "@/lib/timeZones";
 import { lockAssignedTask } from "@/server/assignedTaskState";
 import {
 	claimScheduledPush,
+	finalizeExpiredScheduledPushRetries,
 	getScheduledPushClaimMode,
 	getScheduledPushSelection,
 	sendClaimedScheduledPush,
@@ -124,10 +125,7 @@ export const runTaskRecapTick = async ({
 	sender?: PushSender;
 } = {}) => {
 	const now = clock();
-	await db.scheduledPushDelivery.updateMany({
-		where: { kind: TASK_RECAP_KIND, status: "RETRY", scheduledAt: { lte: new Date(now.getTime() - RECAP_WINDOW_MS) } },
-		data: { status: "SKIPPED", retryAt: null },
-	});
+	await finalizeExpiredScheduledPushRetries(db, TASK_RECAP_KIND, new Date(now.getTime() - RECAP_WINDOW_MS));
 	const candidates = await db.notificationPreference.findMany({
 		where: { recapFrequency: { not: "OFF" }, membership: { user: { pushSubscriptions: { some: {} } } } },
 		include: {

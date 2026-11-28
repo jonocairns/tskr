@@ -2593,15 +2593,16 @@ test("rechecks the cutoff separately before sending to each device", async () =>
 });
 
 test.each([
-	{ deadline: "01", unsubscribed: false },
-	{ deadline: "02", unsubscribed: false },
-	{ deadline: "04", unsubscribed: false },
-	{ deadline: "04", unsubscribed: true },
+	{ deadline: "01", unsubscribed: false, quiet: false },
+	{ deadline: "02", unsubscribed: false, quiet: false },
+	{ deadline: "04", unsubscribed: false, quiet: false },
+	{ deadline: "04", unsubscribed: true, quiet: false },
+	{ deadline: "04", unsubscribed: false, quiet: true },
 ])(
-	"keeps device retry times independent with a 07:$deadline cutoff (unsubscribed: $unsubscribed)",
-	async ({ deadline, unsubscribed }) => {
+	"keeps device retry times independent with a 07:$deadline cutoff (unsubscribed: $unsubscribed, quiet: $quiet)",
+	async ({ deadline, unsubscribed, quiet }) => {
 		await withTaskClock("2026-11-23T20:00:00Z", async () => {
-			await reminderSetup();
+			await reminderSetup(quiet ? { quietFrom: "20:01", quietUntil: "20:02" } : {});
 			const short = await oneOffReminder();
 			const longer = await oneOffReminder();
 			for (const [task, minute] of [
@@ -2652,14 +2653,15 @@ test.each([
 			const retried = fakePush();
 			now = new Date(+cutoff + 15_000);
 			await runTaskReminderTick({ clock, sender: retried });
-			const sentEarly = longerIsLive && !unsubscribed;
+			const sentEarly = longerIsLive && !unsubscribed && !quiet;
 			expect(retried.mock.calls.map(([{ id }]) => id)).toEqual(sentEarly ? [unstartedId] : []);
 			if (sentEarly) {
 				expect(retried.mock.calls[0][1].title).toBe("Task reminder");
 				expect(await prisma.scheduledPushItem.findMany({ select: { taskId: true } })).toEqual([{ taskId: longer.id }]);
 			}
 			expect(await readDelivery()).toMatchObject({ retryAt: canRetryRejection ? providerRetryAt : null });
-			if (unsubscribed) expect(await readDevice(unstartedId)).toMatchObject({ status: "SKIPPED", retryAt: null });
+			if (unsubscribed || quiet)
+				expect(await readDevice(unstartedId)).toMatchObject({ status: "SKIPPED", retryAt: null });
 
 			await prisma.$disconnect();
 			now = new Date(+providerRetryAt - 1);
@@ -3622,6 +3624,41 @@ test("recap retries revalidate completion and opt-in with the same delivery cont
 		jest.setSystemTime(new Date("2026-11-25T07:01:00Z"));
 		await runTaskRecapTick({ sender });
 		expect(sender).toHaveBeenCalledTimes(2);
+	});
+});
+
+test("expiring recap retries preserves an accepted device and settles the rejected device", async () => {
+	await withTaskClock("2026-11-24T06:00:00Z", async () => {
+		await reminderSetup();
+		await notifications.updatePreferences({ householdId, recap: { frequency: "DAILY" } });
+		await makeTask({ isRecurring: false });
+		await prisma.pushSubscription.create({
+			data: { id: "accepted", endpoint: "https://push.invalid/accepted", userId: "doer", p256dh: "fake", auth: "fake" },
+		});
+		jest.setSystemTime(new Date(reminderDue));
+		const sender = fakePush().mockImplementation(async ({ id }) => (id === "accepted" ? "SENT" : "RETRY"));
+		await runTaskRecapTick({ sender });
+		const where = { kind: TASK_RECAP_KIND };
+		expect(await prisma.scheduledPushDelivery.findFirst({ where })).toMatchObject({
+			status: "RETRY",
+			retryAt: expect.any(Date),
+		});
+		jest.setSystemTime(new Date("2026-11-24T07:30:00Z"));
+		await runTaskRecapTick({ sender });
+		expect(sender).toHaveBeenCalledTimes(2);
+		expect(
+			await prisma.scheduledPushDelivery.findFirst({
+				where,
+				include: { devices: { orderBy: { subscriptionId: "asc" } } },
+			}),
+		).toMatchObject({
+			status: "SENT",
+			retryAt: null,
+			devices: [
+				{ subscriptionId: "accepted", status: "SENT", retryAt: null },
+				{ subscriptionId: "device", status: "SKIPPED", retryAt: null },
+			],
+		});
 	});
 });
 

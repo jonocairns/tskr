@@ -100,6 +100,20 @@ const skipRetryDevices = (tx: TransactionClient, deliveryId: string, retainedSub
 		data: { status: "SKIPPED", retryAt: null },
 	});
 
+export const finalizeExpiredScheduledPushRetries = (db: Database, kind: string, scheduledBefore: Date) =>
+	db.$transaction(async (tx) => {
+		const expired = await tx.scheduledPushDelivery.updateManyAndReturn({
+			where: { kind, status: "RETRY", scheduledAt: { lte: scheduledBefore } },
+			data: { status: "SKIPPED", retryAt: null },
+			select: { id: true },
+		});
+		for (const { id } of expired) {
+			await skipRetryDevices(tx, id, []);
+			const devices = await tx.scheduledPushDevice.findMany({ where: { deliveryId: id } });
+			await tx.scheduledPushDelivery.update({ where: { id }, data: getGroupState(devices, "SKIPPED") });
+		}
+	});
+
 // Call in a lock-first write transaction with the caller's live actionable items for this slot.
 // A recap can provide its own kind, opt-in check, window, logical keys and payload.
 export const claimScheduledPush = async <Item extends ScheduledPushItem>(
@@ -189,20 +203,25 @@ export const claimScheduledPush = async <Item extends ScheduledPushItem>(
 
 	const preferences = member.notificationPreference ?? defaultNotificationPreferences;
 	const zone = member.household.timeZone;
-	const enabled =
-		isEnabled(preferences) &&
-		!isDuringQuietHours(preferences, scheduledAt, zone) &&
-		!isDuringQuietHours(preferences, now, zone);
-	let devices = enabled ? member.user.pushSubscriptions : [];
+	const enabled = isEnabled(preferences) && !isDuringQuietHours(preferences, scheduledAt, zone);
+	const quietNow = isDuringQuietHours(preferences, now, zone);
+	const subscriptions = enabled ? member.user.pushSubscriptions : [];
+	let devices = quietNow ? [] : subscriptions;
 	let retryAt: Date | null = null;
 	if (retry) {
-		const subscribed = new Set(devices.map(({ id }) => id));
+		const subscribed = new Set(subscriptions.map(({ id }) => id));
 		const remaining = retry.devices.filter(
-			({ status, subscriptionId }) => status !== "RETRY" || subscribed.has(subscriptionId),
+			({ status, subscriptionId, retryAt }) =>
+				status !== "RETRY" || (subscribed.has(subscriptionId) && (!quietNow || (retryAt && retryAt > now))),
 		);
-		if (remaining.length < retry.devices.length) await skipRetryDevices(tx, retry.id, [...subscribed]);
-
 		const retries = remaining.filter(({ status }) => status === "RETRY");
+		if (remaining.length < retry.devices.length) {
+			await skipRetryDevices(
+				tx,
+				retry.id,
+				retries.map(({ subscriptionId }) => subscriptionId),
+			);
+		}
 		const dueIds = new Set(
 			retries.filter(({ retryAt }) => !retryAt || retryAt <= now).map(({ subscriptionId }) => subscriptionId),
 		);
