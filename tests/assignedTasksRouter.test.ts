@@ -1423,6 +1423,14 @@ test("late Quick log materializes overlapping historical positions and locks the
 		expect(lookup.matches).toMatchObject([{ id: friday.id, assigneeId: "doer" }, { assigneeId: null }]);
 		const log = { ...request, type: "preset" as const };
 		await expect(ownLogs.create(log)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		const [expectedTarget] = lookup.matches;
+		const stale = { code: "CONFLICT", cause: { appErrorCode: "TASK_OCCURRENCE_CHANGED" } };
+		for (const change of [{ assigneeId: null }, { displayAt: null }, { occurrenceDate: "2026-11-26" }]) {
+			await expect(ownLogs.create({ ...log, expectedTarget: { ...expectedTarget, ...change } })).rejects.toMatchObject(
+				stale,
+			);
+		}
+		expect(await prisma.pointLog.count()).toBe(0);
 		expect(await ownLogs.create({ ...log, assignedTaskId: null })).toMatchObject({
 			entry: { assignedTaskId: null, performedAt },
 		});
@@ -1431,6 +1439,7 @@ test("late Quick log materializes overlapping historical positions and locks the
 			ownLogs.create({ ...log, assignedTaskId: friday.id }),
 		]);
 		expect(results.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+		await expect(ownLogs.create({ ...log, expectedTarget })).rejects.toMatchObject(stale);
 		const entry = await prisma.pointLog.findFirstOrThrow({ where: { assignedTaskId: friday.id } });
 		expect(entry).toMatchObject({ status: "PENDING", performedAt, createdAt: new Date() });
 
@@ -3136,6 +3145,55 @@ test("fixed turns and the series default stay Open after an observed departure a
 			expect.arrayContaining([expect.objectContaining({ schedulePosition: 3, assignedToId: null })]),
 		);
 		expect(turns.every((turn) => turn.assignedToId === null)).toBe(true);
+	});
+});
+
+test("direct completion retires a departed fixed assignee and refreshes upcoming turns from a stale board", async () => {
+	await withTaskClock("2026-11-23T20:00:00Z", async () => {
+		const source = await makeTask({ isRecurring: false });
+		await manage.saveTiming({
+			householdId,
+			id: source.id,
+			scope: "series",
+			interval: 10080,
+			timing: { ...emptyTiming, show: "2026-11-24T18:00" },
+		});
+		const series = await prisma.taskSchedule.findUniqueOrThrow({ where: { sourceId: source.id } });
+		const turn = (position: number) =>
+			prisma.assignedTask.findUniqueOrThrow({
+				where: {
+					occurrenceScheduleId_schedulePosition: { occurrenceScheduleId: series.id, schedulePosition: position },
+				},
+			});
+		jest.setSystemTime(new Date("2026-12-01T06:00:00Z"));
+		await refreshHouseholdTaskOccurrences(householdId, new Date());
+		const expired = await turn(0);
+		const fulfilled = await turn(1);
+		const earlier = await manage.complete({ householdId, id: fulfilled.id });
+		const current = await turn(2);
+		const upcoming = await turn(3);
+		expect([current.assignedToId, upcoming.assignedToId]).toEqual(["doer", "doer"]);
+
+		await prisma.householdMember.delete({ where: { householdId_userId: { householdId, userId: "doer" } } });
+		jest.setSystemTime(new Date("2026-12-08T06:00:00Z"));
+		const { entry } = await manage.complete({ householdId, id: current.id });
+		expect(entry.assignedTaskId).toBe(current.id);
+		expect(await prisma.assignedTask.findUniqueOrThrow({ where: { id: source.id } })).toMatchObject({
+			assignedToId: null,
+		});
+		expect(await turn(2)).toMatchObject({ id: current.id, assignedToId: null });
+		expect(await turn(3)).toEqual({ ...upcoming, assignedToId: null });
+		expect(await turn(0)).toEqual(expired);
+		expect(await turn(1)).toEqual(fulfilled);
+		expect(await prisma.pointLog.findUniqueOrThrow({ where: { id: earlier.entry.id } })).toMatchObject({
+			assignedTaskId: fulfilled.id,
+		});
+
+		await prisma.householdMember.create({ data: { householdId, userId: "doer" } });
+		jest.setSystemTime(new Date("2026-12-22T06:00:00Z"));
+		await refreshHouseholdTaskOccurrences(householdId, new Date());
+		expect(await turn(3)).toMatchObject({ assignedToId: null });
+		expect(await turn(4)).toMatchObject({ assignedToId: null });
 	});
 });
 

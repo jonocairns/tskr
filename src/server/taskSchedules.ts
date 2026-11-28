@@ -130,25 +130,32 @@ const refreshScheduleAssignees = async (
 	}
 };
 
+const refreshScheduleAssignmentDefaults = async (
+	tx: TransactionClient,
+	schedule: Schedule,
+	at: Date,
+	members: AssignmentMembers,
+) => {
+	const { source } = schedule;
+	const retiredDefault = source.assignedToId && !members.some((member) => member.userId === source.assignedToId);
+	if (retiredDefault) await updateTaskOccurrenceAssignee(tx, source, null);
+	const refreshed = retiredDefault ? { ...schedule, source: { ...source, assignedToId: null } } : schedule;
+	await refreshScheduleAssignees(tx, refreshed, at, members);
+	return refreshed;
+};
+
 // A stale board can complete a task without refreshing first. Call after checking capacity under the write lock.
-export const refreshTaskOccurrenceAssignee = async (tx: TransactionClient, task: AssignedTask) => {
+export const refreshTaskOccurrenceAssignee = async (tx: TransactionClient, task: AssignedTask, at: Date) => {
 	const { occurrenceScheduleId, schedulePosition } = task;
 	if (!occurrenceScheduleId || schedulePosition == null) return null;
 	const schedule = await tx.taskSchedule.findUnique({ where: { id: occurrenceScheduleId }, include: scheduleInclude });
-	const version = schedule && getVersion(schedule.versions, schedulePosition);
-	const override = readOccurrenceAssigneeOverride(task);
-	if (!schedule || !version) return null;
+	if (!schedule) return null;
 	const members = await getTaskAssignmentMembers(tx, task.householdId);
-	const assignedToId = resolveTaskOccurrenceAssignee({
-		position: schedulePosition,
-		version,
-		override,
-		members,
-		defaultAssigneeId: override ? schedule.source.assignedToId : task.assignedToId,
+	await refreshScheduleAssignmentDefaults(tx, schedule, at, members);
+	return tx.assignedTask.findUnique({
+		where: { id: task.id },
+		select: { assignedToId: true, assignedTo: { select: { name: true, email: true } } },
 	});
-	if (assignedToId === task.assignedToId) return null;
-	await updateTaskOccurrenceAssignee(tx, task, assignedToId);
-	return { assignedToId, assignedTo: members.find((member) => member.userId === assignedToId)?.user ?? null };
 };
 
 export const materializeTaskOccurrence = async (
@@ -202,12 +209,8 @@ export const materializeHouseholdTaskOccurrences = async (
 	if (schedules.length === 0) return;
 	const members = await getTaskAssignmentMembers(tx, householdId);
 	for (const saved of schedules) {
-		const { source } = saved;
-		const retiredDefault = source.assignedToId && !members.some((member) => member.userId === source.assignedToId);
-		if (retiredDefault) await updateTaskOccurrenceAssignee(tx, source, null);
-		const schedule = retiredDefault ? { ...saved, source: { ...source, assignedToId: null } } : saved;
 		// Also refresh moves whose timing puts them outside the canonical positions materialized below.
-		await refreshScheduleAssignees(tx, schedule, assigneeAt, members);
+		const schedule = await refreshScheduleAssignmentDefaults(tx, saved, assigneeAt, members);
 		for (const [index, version] of schedule.versions.entries()) {
 			const estimate = getTaskSchedulePosition(version, at);
 			const end = schedule.versions[index + 1]?.firstPosition ?? Infinity;

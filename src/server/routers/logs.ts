@@ -23,9 +23,12 @@ import {
 } from "@/server/assignedTaskState";
 import { reconcileCompletionRepeat } from "@/server/completionRepeats";
 import {
+	assertTaskCompletionTarget,
 	findTaskCompletionCandidates,
 	getCompletionTime,
+	getTaskCompletionTarget,
 	notifyTaskCompleted,
+	taskCompletionTargetSchema,
 	writePresetCompletion,
 } from "@/server/presetCompletion";
 import { materializeHouseholdTaskOccurrences } from "@/server/taskSchedules";
@@ -40,14 +43,22 @@ const presetSchema = z
 		description: z.string().max(120).optional(),
 		performedAt: performedAtSchema.optional(),
 		assignedTaskId: z.string().min(1).nullable().optional(),
+		expectedTarget: taskCompletionTargetSchema.extend({ occurrenceDate: z.iso.date().nullable() }).optional(),
 	})
 	.refine((data) => Boolean(data.presetKey) !== Boolean(data.presetId), {
 		message: "Provide presetKey or presetId",
 		path: ["presetKey"],
 	})
-	.refine((data) => data.assignedTaskId === undefined || Boolean(data.performedAt && data.presetId), {
-		message: "Choosing a task match requires a past time and a Quick log item.",
-		path: ["assignedTaskId"],
+	.refine(
+		(data) => (data.assignedTaskId === undefined && !data.expectedTarget) || Boolean(data.performedAt && data.presetId),
+		{
+			message: "Choosing a task match requires a past time and a Quick log item.",
+			path: ["assignedTaskId"],
+		},
+	)
+	.refine((data) => !data.expectedTarget || data.assignedTaskId === undefined, {
+		message: "Choose one task match.",
+		path: ["expectedTarget"],
 	});
 
 const timedSchema = z.object({
@@ -139,6 +150,33 @@ const needsMatchChoice = (matches: Awaited<ReturnType<typeof getQuickLogMatches>
 	matches.length > 1 &&
 	matches.some((task) => task.occurrenceScheduleId || task.repeatAfterCompletion || task.completionRepeatFromId);
 
+const describeQuickLogMatches = async (
+	tx: TransactionClient,
+	matches: Awaited<ReturnType<typeof getQuickLogMatches>>,
+) => {
+	const scheduleIds = [...new Set(matches.flatMap((task) => task.occurrenceScheduleId ?? []))];
+	const versions = scheduleIds.length
+		? await tx.taskScheduleVersion.findMany({
+				where: { scheduleId: { in: scheduleIds } },
+				orderBy: { firstPosition: "desc" },
+			})
+		: [];
+	return matches.map((task) => {
+		const position = task.schedulePosition;
+		const version =
+			position == null
+				? undefined
+				: versions.find(
+						(candidate) => candidate.scheduleId === task.occurrenceScheduleId && candidate.firstPosition <= position,
+					);
+		return {
+			...getTaskCompletionTarget(task),
+			assigneeName: task.assignedTo?.name ?? task.assignedTo?.email ?? null,
+			occurrenceDate: version && position != null ? getTaskScheduleLocal(version, position).show.slice(0, 10) : null,
+		};
+	});
+};
+
 export const logsRouter = router({
 	getHistory: householdProcedure(historyQuerySchema).query(async ({ ctx, input }) => {
 		const householdId = ctx.household.id;
@@ -180,33 +218,9 @@ export const logsRouter = router({
 						late: true,
 					})
 				: [];
-			const scheduleIds = [...new Set(matches.flatMap((task) => task.occurrenceScheduleId ?? []))];
-			const versions = scheduleIds.length
-				? await tx.taskScheduleVersion.findMany({
-						where: { scheduleId: { in: scheduleIds } },
-						orderBy: { firstPosition: "desc" },
-					})
-				: [];
 			return {
 				chooseMatch: needsMatchChoice(matches),
-				matches: matches.map((task) => {
-					const position = task.schedulePosition;
-					const version =
-						position == null
-							? undefined
-							: versions.find(
-									(candidate) =>
-										candidate.scheduleId === task.occurrenceScheduleId && candidate.firstPosition <= position,
-								);
-					return {
-						id: task.id,
-						assigneeId: task.assignedToId,
-						assigneeName: task.assignedTo?.name ?? task.assignedTo?.email ?? null,
-						displayAt: task.intendedAt ?? task.dueAt ?? task.availableAt,
-						occurrenceDate:
-							version && position != null ? getTaskScheduleLocal(version, position).show.slice(0, 10) : null,
-					};
-				}),
+				matches: await describeQuickLogMatches(tx, matches),
 			};
 		});
 	}),
@@ -281,7 +295,8 @@ export const logsRouter = router({
 
 		try {
 			if (input.type === "preset") {
-				const { presetId, assignedTaskId } = input;
+				const { presetId, expectedTarget } = input;
+				const assignedTaskId = expectedTarget?.id ?? input.assignedTaskId;
 				if (presetId) {
 					const result = await prisma.$transaction(async (tx) => {
 						await lockAssignedTask(tx, "", householdId);
@@ -300,6 +315,10 @@ export const logsRouter = router({
 									})
 								: [];
 						const target = matches[0] ?? null;
+						if (expectedTarget) {
+							const [currentMatch] = await describeQuickLogMatches(tx, matches);
+							assertTaskCompletionTarget(expectedTarget, currentMatch ?? null);
+						}
 						if (assignedTaskId && !target) {
 							throw new TRPCError({ code: "BAD_REQUEST", message: "That task is no longer an available match." });
 						}
@@ -378,10 +397,10 @@ export const logsRouter = router({
 				status,
 			});
 		} catch (error) {
-			console.error("[logs:create]", error);
 			if (error instanceof TRPCError) {
 				throw error;
 			}
+			console.error("[logs:create]", error);
 			throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Failed to log task" });
 		}
 	}),

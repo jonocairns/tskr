@@ -1,5 +1,6 @@
 "use client";
 
+import type { inferRouterInputs } from "@trpc/server";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { createContext, useContext, useEffect, useRef, useState, useTransition } from "react";
@@ -7,11 +8,15 @@ import { createContext, useContext, useEffect, useRef, useState, useTransition }
 import type { PresetOption, PresetSummary, PresetTemplate } from "@/components/task-actions/types";
 import { LOG_UNDO_DURATION_MS, useLogUndo } from "@/hooks/useLogUndo";
 import { useToast } from "@/hooks/useToast";
+import { getAppErrorCode } from "@/lib/appErrors";
 import { useTranslation } from "@/lib/i18nClient";
 import { DEFAULT_DURATION_BUCKET, type DurationKey, PRESET_TASKS } from "@/lib/points";
 import { trpc } from "@/lib/trpc/react";
+import type { AppRouter } from "@/server/routers/_app";
 
-type PresetPayload = { presetKey?: string; presetId?: string; performedAt?: Date; assignedTaskId?: string | null };
+type PresetLog = Extract<inferRouterInputs<AppRouter>["logs"]["create"], { type: "preset" }>;
+type PresetPayload = Omit<PresetLog, "householdId" | "type" | "description">;
+type PresetLogCallbacks = { onLogged?: () => void; onUndone?: () => void; onMatchChanged?: () => void };
 
 type TaskActionsContextValue = {
 	householdId: string;
@@ -29,7 +34,7 @@ type TaskActionsContextValue = {
 	isPresetPending: boolean;
 	startTransition: (callback: () => void) => void;
 	startPresetTransition: (callback: () => void) => void;
-	logPreset: (payload: PresetPayload, overrideNote?: string, onLogged?: () => void, onUndone?: () => void) => void;
+	logPreset: (payload: PresetPayload, overrideNote?: string, callbacks?: PresetLogCallbacks) => void;
 };
 
 type TaskActionsProviderProps = {
@@ -91,6 +96,7 @@ export const TaskActionsProvider = ({
 			router.refresh();
 		},
 		onError: (error) => {
+			if (getAppErrorCode(error) === "TASK_OCCURRENCE_CHANGED") return;
 			if (error.data?.code === "BAD_REQUEST") {
 				utils.logs.lateQuickLogMatches.invalidate();
 				router.refresh();
@@ -120,10 +126,10 @@ export const TaskActionsProvider = ({
 	}));
 
 	// onLogged fires only once a log is written, never for an error; onUndone after its toast Undo succeeds.
-	const logPreset = (payload: PresetPayload, overrideNote?: string, onLogged?: () => void, onUndone?: () => void) => {
+	const logPreset = (payload: PresetPayload, overrideNote?: string, callbacks?: PresetLogCallbacks) => {
 		const noteValue = overrideNote ?? note.trim();
 		// Logging is disabled while a log is pending, so one callback is in flight at a time.
-		onUndoneRef.current = onUndone;
+		onUndoneRef.current = callbacks?.onUndone;
 		createLogMutation.mutate(
 			{
 				householdId,
@@ -132,8 +138,9 @@ export const TaskActionsProvider = ({
 				description: noteValue || undefined,
 			},
 			{
-				onSuccess: () => {
-					onLogged?.();
+				onSuccess: () => callbacks?.onLogged?.(),
+				onError: (error) => {
+					if (getAppErrorCode(error) === "TASK_OCCURRENCE_CHANGED") callbacks?.onMatchChanged?.();
 				},
 			},
 		);

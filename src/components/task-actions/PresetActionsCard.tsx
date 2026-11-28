@@ -80,12 +80,10 @@ export const PresetActionsCard = ({
 			: sortedLocalizedPresets;
 
 	const logTask = (taskId: string) =>
-		logPreset(
-			{ presetId: taskId },
-			undefined,
-			() => setLastPressedTaskId(taskId),
-			() => setLastPressedTaskId((current) => (current === taskId ? null : current)),
-		);
+		logPreset({ presetId: taskId }, undefined, {
+			onLogged: () => setLastPressedTaskId(taskId),
+			onUndone: () => setLastPressedTaskId((current) => (current === taskId ? null : current)),
+		});
 
 	const handleTaskClick = (taskId: string) => {
 		if (lastPressedTaskId === taskId) {
@@ -236,9 +234,6 @@ export const PresetActionsCard = ({
 							userId={currentUserId}
 							tasks={sortedLocalizedPresets}
 							onClose={() => setLateLogOpen(false)}
-							onLog={(presetId, performedAt, assignedTaskId) =>
-								logPreset({ presetId, performedAt, assignedTaskId }, undefined, () => setLateLogOpen(false))
-							}
 						/>
 					) : null}
 					<TaskConfirmationDialog

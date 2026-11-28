@@ -504,6 +504,7 @@
 	"Test notification sent": "Test notification sent",
 	"The current target counts until the next cycle begins {{when}}.": "The current target counts until the next cycle begins {{when}}.",
 	"The matching occurrence changed. Refresh the match and review it before completing.": "The matching occurrence changed. Refresh the match and review it before completing.",
+	"The matching task changed. Refresh the matches and review them before logging.": "The matching task changed. Refresh the matches and review them before logging.",
 	"The points from this entry were removed.": "The points from this entry were removed.",
 	"Theme": "Theme",
 	"These preferences apply to you in this household.": "These preferences apply to you in this household.",

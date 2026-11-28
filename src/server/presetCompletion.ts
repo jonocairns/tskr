@@ -2,6 +2,7 @@ import "server-only";
 
 import type { AssignedTask, PresetTask } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
+import { z } from "zod";
 import { getServerT } from "@/lib/i18nServer";
 import { DURATION_KEYS, type DurationKey, getBucketPoints } from "@/lib/points";
 import type { prisma } from "@/lib/prisma";
@@ -11,6 +12,30 @@ import { reconcileCompletionRepeat } from "@/server/completionRepeats";
 
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type CompletionPreset = Pick<PresetTask, "id" | "label" | "bucket" | "approvalOverride">;
+
+export const taskCompletionTargetSchema = z.object({
+	id: z.string(),
+	assigneeId: z.string().nullable(),
+	displayAt: z.date().nullable(),
+});
+
+type CompletionTarget = z.infer<typeof taskCompletionTargetSchema> & { occurrenceDate?: string | null };
+
+export const getTaskCompletionTarget = (
+	task: Pick<AssignedTask, "id" | "assignedToId" | "intendedAt" | "dueAt" | "availableAt">,
+) => ({ id: task.id, assigneeId: task.assignedToId, displayAt: task.intendedAt ?? task.dueAt ?? task.availableAt });
+
+export const assertTaskCompletionTarget = (expected: CompletionTarget, actual: CompletionTarget | null) => {
+	if (
+		!actual ||
+		actual.id !== expected.id ||
+		actual.assigneeId !== expected.assigneeId ||
+		actual.displayAt?.getTime() !== expected.displayAt?.getTime() ||
+		actual.occurrenceDate !== expected.occurrenceDate
+	) {
+		throw new TRPCError({ code: "CONFLICT", cause: { appErrorCode: "TASK_OCCURRENCE_CHANGED" } });
+	}
+};
 
 export const getCompletionTime = (performedAt?: Date) => {
 	const submittedAt = new Date();
