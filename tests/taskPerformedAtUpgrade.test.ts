@@ -232,6 +232,22 @@ test("the performed time and completion repeat migrations preserve old task link
 				performedAt,
 			},
 		});
+		// A reverted completion on a repeat chain records no work, so it gets no snapshot.
+		await db.pointLog.create({
+			data: {
+				id: "known-reverted",
+				assignedTaskId: "known",
+				householdId: "home",
+				userId: "user",
+				points: 3,
+				description: "Vacuum",
+				status: "APPROVED",
+				createdAt: performedAt,
+				revertedAt: lateSubmissionAt,
+				revertedById: "approver",
+			},
+			select: { id: true },
+		});
 		await db.$disconnect();
 		cpSync(join(migrations, savedDueTarget), join(staged, savedDueTarget), { recursive: true });
 		deploy();
@@ -247,8 +263,8 @@ test("the performed time and completion repeat migrations preserve old task link
 			select: { id: true },
 		});
 		await db.$disconnect();
-		const backfill = "20261125080000_backfill_completion_repeat_due_time";
-		cpSync(join(migrations, backfill), join(staged, backfill), { recursive: true });
+		const snapshot = "20261125080000_snapshot_completion_repeat_upgrade_context";
+		cpSync(join(migrations, snapshot), join(staged, snapshot), { recursive: true });
 		deploy();
 		expect(await db.assignedTask.findUniqueOrThrow({ where: { id: successor.id } })).toEqual(successor);
 		expect(await db.pointLog.findMany({ where: { id: { in: ["claim", "work"] } }, orderBy: { id: "asc" } })).toEqual(
@@ -269,7 +285,7 @@ test("the performed time and completion repeat migrations preserve old task link
 			"known-current",
 			"waiting-current",
 		];
-		expect(legacyLogs).toHaveLength(capturedLogs.length + 2);
+		expect(legacyLogs).toHaveLength(capturedLogs.length + 3);
 		expect(legacyLogs).toEqual(
 			expect.arrayContaining([
 				...capturedLogs.map((id) => ({
@@ -278,6 +294,7 @@ test("the performed time and completion repeat migrations preserve old task link
 					completionRepeatUpgradeContext: { timeZone: "Pacific/Auckland", interval: 1440 },
 				})),
 				{ id: "following", completionRepeatDueAt: null, completionRepeatUpgradeContext: null },
+				{ id: "known-reverted", completionRepeatDueAt: null, completionRepeatUpgradeContext: null },
 				{ id: "saved-current", completionRepeatDueAt: savedDueAt, completionRepeatUpgradeContext: null },
 			]),
 		);
