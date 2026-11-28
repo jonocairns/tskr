@@ -303,7 +303,8 @@ test.describe("personal tasks", () => {
 		// Place creation before the historic timing window so the real timing form can save its cutoff.
 		await db.assignedTask.update({ where: { id: task.id }, data: { assignedAt: new Date("2025-11-01T22:00:00Z") } });
 		await page.getByRole("button", { name: `Task details for ${label}` }).click();
-		await page.getByLabel("Show on To do", { exact: true }).fill("2025-11-02T00:30");
+		await page.getByText("More timing", { exact: true }).click();
+		await page.getByLabel("Show on To do (optional)", { exact: true }).fill("2025-11-02T00:30");
 		await page.getByLabel("Expires at (optional)", { exact: true }).fill("2025-11-02T01:30");
 		await page.getByRole("button", { name: "Save timing", exact: true }).click();
 		await expect(complete).toHaveCount(0);

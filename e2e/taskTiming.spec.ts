@@ -27,12 +27,14 @@ test("moves one calendar occurrence without moving the next pickup", async ({ pa
 	await details.click();
 	await editor.getByRole("button", { name: "Repeat on a calendar" }).click();
 	await editor.getByLabel("Repeats").selectOption({ label: "Weekly" });
-	await editor.getByLabel("Show on To do").fill(`${tuesday}T18:00`);
-	await editor.getByLabel("By", { exact: true }).fill(`${wednesday}T07:00`);
+	await expect(editor.getByLabel("Show on To do (optional)")).toBeHidden();
+	await editor.getByText("More timing", { exact: true }).click();
+	await editor.getByLabel("Show on To do (optional)").fill(`${tuesday}T18:00`);
+	await editor.getByLabel("By (optional)", { exact: true }).fill(`${wednesday}T07:00`);
 	await editor.getByLabel("Remind me").selectOption("DEADLINE");
 	await editor.getByLabel("Minutes before deadline").fill("660");
 	await editor.getByRole("combobox", { name: "Remind", exact: true }).selectOption({ label: "Avery Approver" });
-	await editor.getByRole("button", { name: "Preview timing" }).click();
+	// The summary follows the form without a separate preview step.
 	await expect(editor).toContainText("Next occurrence");
 	await expect(editor).toContainText(/Due .*07:00/);
 	await expect(editor).toContainText(/Reminds Avery Approver .*20:00/);
@@ -49,10 +51,11 @@ test("moves one calendar occurrence without moving the next pickup", async ({ pa
 	await details.click();
 	await expect(editor.getByRole("button", { name: "This occurrence" })).toHaveAttribute("aria-pressed", "true");
 	await expect(editor.getByRole("button", { name: "Entire series" })).toBeVisible();
-	await expect(editor.getByLabel("By", { exact: true })).toHaveValue(`${wednesday}T07:00`);
-	await editor.getByLabel("Show on To do").fill(`${wednesday}T18:00`);
-	await editor.getByLabel("By", { exact: true }).fill(`${thursday}T07:00`);
-	await editor.getByRole("button", { name: "Preview timing" }).click();
+	await expect(editor.getByLabel("By (optional)", { exact: true })).toHaveValue(`${wednesday}T07:00`);
+	// A saved visibility time opens the extra fields.
+	await editor.getByLabel("Show on To do (optional)").fill(`${wednesday}T18:00`);
+	await editor.getByLabel("By (optional)", { exact: true }).fill(`${thursday}T07:00`);
+	await expect(editor).toContainText(new RegExp(`Due on \\D*${thursday.day}\\b`));
 	await expect(editor).toContainText(/Reminds Avery Approver .*20:00/);
 	await editor.getByRole("button", { name: "Save timing" }).click();
 	await expect(editor).toBeHidden();

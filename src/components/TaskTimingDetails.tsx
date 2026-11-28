@@ -3,7 +3,7 @@
 import type { inferRouterOutputs } from "@trpc/server";
 import { CalendarClockIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { OccurrenceAssigneeField, SeriesAssigneeField } from "@/components/TaskAssigneeFields";
 import { TaskReminderFields } from "@/components/TaskReminderFields";
 import { Button } from "@/components/ui/Button";
@@ -15,6 +15,7 @@ import type { DateFormat, TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import { reminderInputSchema } from "@/lib/taskReminders";
 import { TASK_SCHEDULE_INTERVALS, type TaskScheduleInterval, type TaskTimingInput } from "@/lib/taskTiming";
+import { createLatestRunner, hasMoreTiming } from "@/lib/taskTimingForm";
 import { trpc } from "@/lib/trpc/react";
 import type { AppRouter } from "@/server/routers/_app";
 
@@ -28,6 +29,37 @@ type Formats = { dateFormat: DateFormat; timeFormat: TimeFormat };
 type Props = Formats & { householdId: string; id: string; label: string };
 
 const emptyTiming = { show: null, at: null, by: null, expires: null } satisfies TaskTimingInput;
+const PREVIEW_DELAY_MS = 400;
+
+const TimingField = ({
+	id,
+	name,
+	label,
+	defaultValue,
+	hint,
+}: {
+	id: string;
+	name: keyof TaskTimingInput;
+	label: string;
+	defaultValue: string | null;
+	hint?: string | null;
+}) => (
+	<div className="grid gap-1 text-sm">
+		<label htmlFor={id}>{label}</label>
+		<Input
+			id={id}
+			name={name}
+			type="datetime-local"
+			defaultValue={defaultValue ?? ""}
+			aria-describedby={hint ? `${id}-hint` : undefined}
+		/>
+		{hint ? (
+			<p id={`${id}-hint`} className="text-xs text-muted-foreground">
+				{hint}
+			</p>
+		) : null}
+	</div>
+);
 
 const CompletionRepeatForm = ({
 	householdId,
@@ -150,9 +182,11 @@ const TimingForm = ({
 }: Props & { details: Details; scope: Scope; onSaved: () => void }) => {
 	const { t } = useTranslation();
 	const fieldId = useId();
-	const [preview, setPreview] = useState<Preview | null>(null);
+	const formRef = useRef<HTMLFormElement>(null);
+	// undefined shows the saved timing; null hides the summary while the edited values cannot be resolved.
+	const [preview, setPreview] = useState<Preview | null | undefined>(undefined);
+	const [previewStale, setPreviewStale] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [previewing, setPreviewing] = useState(false);
 	const [confirmSkip, setConfirmSkip] = useState(false);
 	const [reminderChanged, setReminderChanged] = useState(false);
 	const initialRotation = details.series?.rotationMemberIds ?? null;
@@ -167,7 +201,14 @@ const TimingForm = ({
 	const zone = initial?.timeZone ?? details.timeZone;
 	const when = useRelativeWhen({ timeZone: zone, dateFormat, timeFormat });
 	const taskId = !series && occurrence ? occurrence.id : id;
-	const failed = (error: { message: string }) => setError(error.message);
+	const local = initial?.local ?? emptyTiming;
+	const [values, setValues] = useState(local);
+	const [moreOpen, setMoreOpen] = useState(hasMoreTiming(local));
+	const failed = (error: { message: string }) => {
+		setError(error.message);
+		// A rejected time can sit in a section the member has folded away.
+		if (hasMoreTiming(values)) setMoreOpen(true);
+	};
 	const save = trpc.assignedTasks.saveTiming.useMutation({ onSuccess: onSaved, onError: failed });
 	const skip = trpc.assignedTasks.skipOccurrence.useMutation({ onSuccess: onSaved, onError: failed });
 	const canEditTiming = series || occurrence?.canEdit;
@@ -176,43 +217,56 @@ const TimingForm = ({
 	const validRotation = !series || !rotation || rotation.length >= 2;
 	const rotationChanged = series && JSON.stringify(rotation) !== JSON.stringify(initialRotation);
 	const reassigned = scope === "occurrence" && override?.memberId !== initialOverride?.memberId;
-	const pending = previewing || save.isPending || skip.isPending;
-	const canSubmit =
-		!pending && validRotation && (canEditTiming || (canReassign && reassigned) || (canEditReminder && reminderChanged));
-	const local = initial?.local ?? emptyTiming;
-	const previewTiming = preview ? preview.timing : initial?.timing;
+	const pending = save.isPending || skip.isPending;
+	const hasEdit =
+		validRotation && (canEditTiming || (canReassign && reassigned) || (canEditReminder && reminderChanged));
+	const canSubmit = !pending && hasEdit;
+	const previewTiming = preview === undefined ? initial?.timing : preview?.timing;
 	const previewZone =
 		previewTiming && "timeZone" in previewTiming && typeof previewTiming.timeZone === "string"
 			? previewTiming.timeZone
 			: (preview?.timeZone ?? zone);
-	const following = series ? (preview ? preview.following : details.series?.following) : details.following;
+	const following = series
+		? preview === undefined
+			? details.series?.following
+			: preview?.following
+		: details.following;
+	// A calendar repeat and its occurrences always open at a set time; a one-off can stay open-ended.
+	const scheduled = series || details.isScheduled;
+	const showHint = values.show
+		? null
+		: scheduled
+			? t("Shows from midnight on the day of its At or By time.")
+			: t("Shows on To do straight away.");
+	const expiresHint = values.expires
+		? null
+		: series
+			? t("Closes when the next one opens.")
+			: scheduled
+				? t("Closes one repeat after it shows, normally when the next one opens.")
+				: t("Stays on To do until it's done.");
 	const reminder = series ? details.seriesReminder : (occurrence?.reminderInput ?? { mode: "OFF" as const });
 	const hasSeriesAssignee = rotation
 		? details.assignmentMembers.some((member) => rotation.includes(member.id))
 		: details.members.some((member) => member.userId === details.defaultAssigneeId);
 	const hasOccurrenceAssignee = reassigned && override ? override.memberId !== null : Boolean(occurrence?.assignedToId);
 
-	const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-		event.preventDefault();
-		if (!canSubmit) return;
-		const form = new FormData(event.currentTarget);
-		const field = (name: keyof TaskTimingInput) => String(form.get(name) ?? "") || null;
-		const interval = TASK_SCHEDULE_INTERVALS.find((value) => value === Number(form.get("interval")));
+	const readInput = (form: HTMLFormElement) => {
+		const data = new FormData(form);
+		const field = (name: keyof TaskTimingInput) => String(data.get(name) ?? "") || null;
+		const interval = TASK_SCHEDULE_INTERVALS.find((value) => value === Number(data.get("interval")));
 		const reminderInput = reminderChanged
 			? reminderInputSchema.safeParse({
-					mode: form.get("reminderMode"),
-					local: form.get("reminderLocal"),
-					minutes: Number(form.get("reminderMinutes")),
-					day: Number(form.get("reminderDay")),
-					time: form.get("reminderTime"),
-					openRecipientMemberId: form.get("reminderRecipient") || null,
+					mode: data.get("reminderMode"),
+					local: data.get("reminderLocal"),
+					minutes: Number(data.get("reminderMinutes")),
+					day: Number(data.get("reminderDay")),
+					time: data.get("reminderTime"),
+					openRecipientMemberId: data.get("reminderRecipient") || null,
 				})
 			: null;
-		if (reminderInput && !reminderInput.success) {
-			setError(t("Check the reminder time and recipient."));
-			return;
-		}
-		const input = {
+		if (reminderInput && !reminderInput.success) return null;
+		return {
 			householdId,
 			id: taskId,
 			scope,
@@ -225,24 +279,57 @@ const TimingForm = ({
 			rotationMemberIds: rotationChanged ? rotation : undefined,
 			occurrenceAssignee: reassigned ? override : undefined,
 		};
+	};
+
+	// The delayed request reads the form as it stands when the pause ends, not when the edit began.
+	const latestPreview = useRef(async (): Promise<Preview | null> => null);
+	latestPreview.current = async () => {
+		const form = formRef.current;
+		// A disabled fieldset drops its fields from the form data, so wait for a save in flight.
+		const input = form && hasEdit && !pending ? readInput(form) : null;
+		// Each pause asks once: the shared defaults would retry a rejected draft and reuse an older answer.
+		return input ? utils.assignedTasks.previewTiming.fetch(input, { retry: false, staleTime: 0 }) : null;
+	};
+	const [previewRunner] = useState(() =>
+		createLatestRunner<Preview>({
+			delayMs: PREVIEW_DELAY_MS,
+			run: () => latestPreview.current(),
+			onResult: (result) => {
+				setPreview(result);
+				setPreviewStale(false);
+			},
+		}),
+	);
+	useEffect(() => previewRunner.cancel, [previewRunner]);
+	const refreshPreview = () => {
 		setError(null);
-		const submitter = (event.nativeEvent as SubmitEvent).submitter;
-		if (submitter?.getAttribute("value") !== "preview") {
-			save.mutate(input);
+		setPreviewStale(true);
+		previewRunner.schedule();
+	};
+
+	const handleChange = (event: FormEvent<HTMLFormElement>) => {
+		const { target } = event;
+		if (target instanceof HTMLInputElement && target.name in emptyTiming) {
+			setValues((current) => ({ ...current, [target.name]: target.value || null }));
+		}
+		refreshPreview();
+	};
+
+	const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		if (!canSubmit) return;
+		const input = readInput(event.currentTarget);
+		if (!input) {
+			setError(t("Check the reminder time and recipient."));
 			return;
 		}
-		setPreviewing(true);
-		try {
-			setPreview(await utils.assignedTasks.previewTiming.fetch(input));
-		} catch (error) {
-			setError(error instanceof Error ? error.message : t("Please try again."));
-		} finally {
-			setPreviewing(false);
-		}
+		previewRunner.cancel();
+		setError(null);
+		save.mutate(input);
 	};
 
 	return (
-		<form className="space-y-3" onSubmit={handleSubmit} onChange={() => setPreview(null)}>
+		<form ref={formRef} className="space-y-3" onSubmit={handleSubmit} onChange={handleChange}>
 			<p className="text-sm text-muted-foreground">{t("All times in {{zone}}", { zone })}</p>
 			{series && details.isScheduled ? (
 				<p className="text-sm text-muted-foreground">
@@ -263,7 +350,7 @@ const TimingForm = ({
 							rotation={rotation}
 							onChange={(value) => {
 								setRotation(value);
-								setPreview(null);
+								refreshPreview();
 							}}
 						/>
 					) : occurrence?.assignment ? (
@@ -296,27 +383,30 @@ const TimingForm = ({
 				) : null}
 				{!flexible && (canEditTiming || canReassign) ? (
 					<fieldset className="grid gap-2" disabled={!canEditTiming}>
-						<label htmlFor={`${fieldId}-at`} className="grid gap-1 text-sm">
-							{t("At")}
-							<Input id={`${fieldId}-at`} name="at" type="datetime-local" defaultValue={local.at ?? ""} />
-						</label>
-						<label htmlFor={`${fieldId}-by`} className="grid gap-1 text-sm">
-							{t("By")}
-							<Input id={`${fieldId}-by`} name="by" type="datetime-local" defaultValue={local.by ?? ""} />
-						</label>
-						<label htmlFor={`${fieldId}-show`} className="grid gap-1 text-sm">
-							{t("Show on To do")}
-							<Input id={`${fieldId}-show`} name="show" type="datetime-local" defaultValue={local.show ?? ""} />
-						</label>
-						<label htmlFor={`${fieldId}-expires`} className="grid gap-1 text-sm">
-							{t("Expires at (optional)")}
-							<Input
-								id={`${fieldId}-expires`}
-								name="expires"
-								type="datetime-local"
-								defaultValue={local.expires ?? ""}
-							/>
-						</label>
+						<TimingField id={`${fieldId}-by`} name="by" label={t("By (optional)")} defaultValue={local.by} />
+						{scheduled && canEditTiming && !values.by && !values.at && !values.show ? (
+							<p className="text-xs text-muted-foreground">{t("Add at least one of By, At or Show on To do.")}</p>
+						) : null}
+						<details className="grid gap-2" open={moreOpen} onToggle={(event) => setMoreOpen(event.currentTarget.open)}>
+							<summary className="w-fit cursor-pointer text-sm text-muted-foreground">{t("More timing")}</summary>
+							<div className="grid gap-2 pt-2">
+								<TimingField id={`${fieldId}-at`} name="at" label={t("At (optional)")} defaultValue={local.at} />
+								<TimingField
+									id={`${fieldId}-show`}
+									name="show"
+									label={t("Show on To do (optional)")}
+									defaultValue={local.show}
+									hint={showHint}
+								/>
+								<TimingField
+									id={`${fieldId}-expires`}
+									name="expires"
+									label={t("Expires at (optional)")}
+									defaultValue={local.expires}
+									hint={expiresHint}
+								/>
+							</div>
+						</details>
 					</fieldset>
 				) : null}
 				{canEditReminder ? (
@@ -332,27 +422,29 @@ const TimingForm = ({
 				) : null}
 			</fieldset>
 			<div aria-live="polite" className="space-y-2">
-				{previewTiming &&
-				(previewTiming.availableAt ||
-					previewTiming.intendedAt ||
-					previewTiming.dueAt ||
-					previewTiming.expiresAt ||
-					previewTiming.reminder) ? (
-					<TimingPreview
-						{...{ dateFormat, timeFormat }}
-						timeZone={previewZone ?? zone}
-						timing={previewTiming}
-						label={series ? t("Next occurrence") : t("Task timing")}
-					/>
-				) : null}
-				{following ? (
-					<TimingPreview
-						{...{ dateFormat, timeFormat }}
-						timeZone={following.timeZone}
-						timing={following}
-						label={series ? t("Following occurrence") : t("Next occurrence")}
-					/>
-				) : null}
+				<div aria-busy={previewStale} className={previewStale ? "space-y-2 opacity-60" : "space-y-2"}>
+					{previewTiming &&
+					(previewTiming.availableAt ||
+						previewTiming.intendedAt ||
+						previewTiming.dueAt ||
+						previewTiming.expiresAt ||
+						previewTiming.reminder) ? (
+						<TimingPreview
+							{...{ dateFormat, timeFormat }}
+							timeZone={previewZone ?? zone}
+							timing={previewTiming}
+							label={series ? t("Next occurrence") : t("Task timing")}
+						/>
+					) : null}
+					{following ? (
+						<TimingPreview
+							{...{ dateFormat, timeFormat }}
+							timeZone={following.timeZone}
+							timing={following}
+							label={series ? t("Following occurrence") : t("Next occurrence")}
+						/>
+					) : null}
+				</div>
 				{error ? (
 					<p className="text-sm text-destructive" role="alert">
 						{error}
@@ -368,7 +460,7 @@ const TimingForm = ({
 			) : null}
 			{canEditTiming || canReassign || canEditReminder ? (
 				<div className="flex flex-wrap gap-2">
-					<Button type="submit" value="save" size="sm" disabled={!canSubmit}>
+					<Button type="submit" size="sm" disabled={!canSubmit}>
 						{rotationChanged || reassigned || (canReassign && !canEditTiming)
 							? t("Save changes")
 							: flexible || !canEditTiming
@@ -376,9 +468,6 @@ const TimingForm = ({
 								: reminderChanged
 									? t("Save task details")
 									: t("Save timing")}
-					</Button>
-					<Button type="submit" value="preview" size="sm" variant="outline" disabled={!canSubmit}>
-						{flexible || (!canEditTiming && !reassigned) ? t("Preview reminder") : t("Preview timing")}
 					</Button>
 					{details.isScheduled && !series && canEditTiming && !confirmSkip ? (
 						<Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setConfirmSkip(true)}>

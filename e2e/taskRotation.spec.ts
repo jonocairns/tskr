@@ -31,7 +31,8 @@ test("orders a calendar rotation and reassigns only one occurrence from task det
 	await editor.getByLabel("Add someone to the rotation").selectOption({ label: USERS.approver.name });
 	await editor.getByRole("button", { name: `Move ${USERS.approver.name} up` }).click();
 	await editor.getByLabel("Repeats").selectOption({ label: "Weekly" });
-	await editor.getByLabel("Show on To do").fill(`${nextWeek}T18:00`);
+	await editor.getByText("More timing", { exact: true }).click();
+	await editor.getByLabel("Show on To do (optional)").fill(`${nextWeek}T18:00`);
 	await editor.getByRole("button", { name: "Save changes" }).click();
 	await expect(editor).toBeHidden();
 	await expect(page.getByRole("row").filter({ hasText: label })).toContainText("Rotate assignees");
@@ -127,7 +128,7 @@ test("reassigns a reopened turn while its recorded timing stays locked", async (
 	await page.getByRole("button", { name: `Task details for ${label}` }).click();
 	const editor = page.getByRole("dialog", { name: `Task details for ${label}` });
 	await expect(editor.getByText("Timing is locked after a completion is recorded.")).toBeVisible();
-	await expect(editor.getByLabel("Show on To do")).toBeDisabled();
+	await expect(editor.getByLabel("Show on To do (optional)")).toBeDisabled();
 	await expect(editor.getByRole("button", { name: "Save changes" })).toBeDisabled();
 	await expect(editor.getByRole("button", { name: "Skip occurrence" })).toHaveCount(0);
 	await editor.getByLabel("Assign to").selectOption({ label: USERS.approver.name });
