@@ -1,0 +1,258 @@
+[
+ {
+  "file": "01-todo",
+  "title": "To do list",
+  "group": "1. To do",
+  "desc": "Rows are two lines on every width: at most 2 meta items on mobile, and only the last one truncates.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "01b-todo-complete-undo",
+  "title": "Done and Undo",
+  "group": "1. To do",
+  "desc": "After tick-off, focus moves to Undo Feed the cat (ring shown) and the live region announces the result.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "01c-todo-doer",
+  "title": "Doer To do",
+  "group": "1. To do",
+  "desc": "Liam's To do with the own-filter default: his turn, Open tasks, then everyone else's.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "02a-todo-quick-add-typing",
+  "title": "Quick add typing",
+  "group": "1. To do",
+  "desc": "Name-only quick add with Quick log suggestions.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "02b-todo-quick-add-added",
+  "title": "Quick add added",
+  "group": "1. To do",
+  "desc": "The new row is highlighted with a nudge into details, and an Added · Undo status sits next to the input.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "03a-details-oneoff-empty",
+  "title": "One-off details empty",
+  "group": "2. Task details (approver)",
+  "desc": "Clean the oven just after quick add, in the one block order: Due, Repeat, Who, Shows, Add links, Reminder.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "03b-details-deadline-tonight-taps",
+  "title": "Deadline tonight walkthrough",
+  "group": "2. Task details (approver)",
+  "desc": "Tap count: due tonight at 20:00 with a reminder takes 5 taps. Past times are hidden.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "03c-details-oneoff-more-options",
+  "title": "One-off more options",
+  "group": "2. Task details (approver)",
+  "desc": "Washing (Open): “Add a cutoff” tapped, so the Cutoff field shows; “Add a planned time” stays a link. One “If no one's assigned, remind” control.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "03d-details-oneoff-make-repeat",
+  "title": "One-off made repeating",
+  "group": "2. Task details (approver)",
+  "desc": "Washing → Every week: Due stays tonight at 20:00, Repeat reads Every Tuesday, and tonight's stays on To do as the first one.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "03e-details-doer-own-oneoff",
+  "title": "Doer editing own one-off",
+  "group": "3. Task details (doer)",
+  "desc": "Liam edits his own quick-added task: Due, Shows, Add links and Reminder, with no Who and no Repeat.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "04a-details-series-weekly-bins",
+  "title": "Weekly bins series",
+  "group": "2. Task details (approver)",
+  "desc": "Bins opened from Manage (All upcoming): Next due as one line, Repeat reads Every Wednesday, and the next person is at the top.",
+  "mobile": true,
+  "viewport": true
+ },
+ {
+  "file": "04b-details-bins-night-taps",
+  "title": "Bins night walkthrough",
+  "group": "2. Task details (approver)",
+  "desc": "Tap count: due tomorrow 07:00, Every week, Take turns, reminder: 7 taps, in the same block order as a one-off.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "04c-details-series-fortnightly",
+  "title": "Fortnightly day change",
+  "group": "2. Task details (approver)",
+  "desc": "Recycling moves to Thursdays by changing Next due to Thu 10 Dec (replaces Wed 9 Dec). There's no separate day rule.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "04d-details-series-monthly",
+  "title": "Monthly on the 31st",
+  "group": "2. Task details (approver)",
+  "desc": "Monthly: Repeat reads Every month on the 31st (from the S3 anchor), and Next shows the clamped February date.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "04e-details-rule-change-live-turn",
+  "title": "Rule change with a live turn",
+  "group": "2. Task details (approver)",
+  "desc": "Bins move to Thursdays via Next due. Liam's live turn stays as it is, and the banner says how long it stays on To do.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "04f-details-rotation-edit",
+  "title": "Rotation edit warning",
+  "group": "2. Task details (approver)",
+  "desc": "Moving Liam up would give him two turns in a row; the preview and both warnings update live.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "04g-details-floor-daily",
+  "title": "Floor check: weekly to daily",
+  "group": "2. Task details (approver)",
+  "desc": "Bins → Every day: Next due defaults to the first available date (Thu 3 Dec); Wed 2 Dec is disabled by Liam's live turn. The reminder issue is amber everywhere.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "12-block-order-before-after",
+  "title": "Block order before and after",
+  "group": "2. Task details (approver)",
+  "desc": "Put the glass out before and after tapping Every week: the same blocks in the same order. Only content at or below Repeat changes.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "05a-details-occurrence-edit",
+  "title": "One turn moved and reassigned",
+  "group": "2. Task details (approver)",
+  "desc": "Opened from To do on Just Wed 2 Dec: moved to Thursday and handed to Maya, in the same block order (Repeat is a read-only line).",
+  "mobile": true,
+  "viewport": true
+ },
+ {
+  "file": "05b-details-occurrence-skip",
+  "title": "Skip one turn confirmation",
+  "group": "2. Task details (approver)",
+  "desc": "Skip confirms inside the body with focus on Keep it; the footer is unchanged.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "05c-details-locked",
+  "title": "Locked after completion",
+  "group": "2. Task details (approver)",
+  "desc": "Liam has already marked it done, so this one's time can't change; fields read as text.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "05d-details-discard",
+  "title": "Discard changes dialog",
+  "group": "2. Task details (approver)",
+  "desc": "Closing with unsaved edits asks first, with Keep editing focused.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "06-details-errors",
+  "title": "Task details errors",
+  "group": "2. Task details (approver)",
+  "desc": "Every error names its field and the fix, including the floor check on the field that caused it.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "07a-details-doer-own-turn",
+  "title": "Doer view own turn",
+  "group": "3. Task details (doer)",
+  "desc": "Liam's bins turn: a read-only summary, Complete, and his own reminder, with a one-tap fix for reminders being off.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "07b-details-doer-readonly",
+  "title": "Doer view read-only",
+  "group": "3. Task details (doer)",
+  "desc": "Liam opens the Open Washing task: a summary built from row data.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "08a-reminder-presets",
+  "title": "Reminder presets board",
+  "group": "4. Reminders",
+  "desc": "The reminder control in each context, suggestions that only offer what works now, Custom, stored values, and reach.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "08b-details-flexible",
+  "title": "Flexible repeat details",
+  "group": "4. Reminders",
+  "desc": "Vacuum the lounge, 2 times a week: Who inline (S1), and the reminder as a weekday and a time.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "08c-details-flexible-to-set-days",
+  "title": "Flexible to set days",
+  "group": "4. Reminders",
+  "desc": "Use set days instead → Every Thursday: the date picker starts at Mon 7 Dec (after this week's target), and choosing Thu 10 Dec makes it every Thursday.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "09a-late-todo",
+  "title": "Did it earlier from To do",
+  "group": "5. Late logging",
+  "desc": "From a To do row: dated days, the turn's due time in the time list, and the match reads Yesterday's turn (Liam).",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "09b-late-quick-log",
+  "title": "Did it earlier from Quick log",
+  "group": "5. Late logging",
+  "desc": "Two turns match: the instruction is above the radios, nothing is preselected, and stored times sort in order.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "09c-late-dst",
+  "title": "Late logging DST cases",
+  "group": "5. Late logging",
+  "desc": "Fold: ask which 02:30, with nothing preselected. Gap: explain and reject. Today: future times are hidden.",
+  "mobile": true,
+  "viewport": false
+ },
+ {
+  "file": "10-settings-notifications",
+  "title": "Notification settings",
+  "group": "6. Notification settings",
+  "desc": "Saves on change with status next to the control, the device state, compact time controls, and a 7-column weekday grid.",
+  "mobile": true,
+  "viewport": false
+ }
+]
