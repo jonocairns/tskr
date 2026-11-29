@@ -23,9 +23,9 @@ test("orders a calendar rotation and reassigns only one occurrence from task det
 
 	await openTasks(page, householdId, "tab=manage&userId=all");
 	const details = page.getByRole("button", { name: `Task details for ${label}` });
-	const editor = page.getByRole("dialog", { name: `Task details for ${label}` });
+	const editor = page.getByRole("dialog", { name: label });
 	await details.click();
-	await editor.getByRole("button", { name: "Repeat on a calendar" }).click();
+	await editor.getByRole("radio", { name: "Every week" }).click();
 	await editor.getByLabel("Assign to").selectOption({ label: "Rotate assignees" });
 	await editor.getByLabel("Add someone to the rotation").selectOption({ label: USERS.member.name });
 	await editor.getByLabel("Add someone to the rotation").selectOption({ label: USERS.approver.name });
@@ -33,7 +33,7 @@ test("orders a calendar rotation and reassigns only one occurrence from task det
 	await editor.getByLabel("Repeats").selectOption({ label: "Weekly" });
 	await editor.getByText("More timing", { exact: true }).click();
 	await editor.getByLabel("Show on To do").fill(`${nextWeek}T18:00`);
-	await editor.getByRole("button", { name: "Save changes" }).click();
+	await editor.getByRole("button", { name: "Save", exact: true }).click();
 	await expect(editor).toBeHidden();
 	await expect(page.getByRole("row").filter({ hasText: label })).toContainText("Rotate assignees");
 	const [first, second] = await occurrences();
@@ -41,11 +41,12 @@ test("orders a calendar rotation and reassigns only one occurrence from task det
 	expect(second).toMatchObject({ schedulePosition: 1, assignedToId: userIds.member });
 
 	await details.click();
-	await expect(editor.getByLabel("Assign to").locator("option:checked")).toHaveText(
-		`Follow series (${USERS.approver.name})`,
-	);
-	await editor.getByLabel("Assign to").selectOption({ label: "Open" });
-	await editor.getByRole("button", { name: "Save changes" }).click();
+	await editor.getByRole("radio", { name: /^Just / }).check();
+	const follow = editor.getByRole("radio", { name: `Follow the turns ${USERS.approver.name}` });
+	await expect(follow).toBeChecked();
+	await editor.getByRole("radio", { name: "Open", exact: true }).check();
+	await expect(editor).toContainText(`(instead of ${USERS.approver.name})`);
+	await editor.getByRole("button", { name: "Save", exact: true }).click();
 	await expect(editor).toBeHidden();
 	const [updated, unchanged] = await occurrences();
 	expect(updated).toMatchObject({ id: first.id, assignedToId: null, availableAt: first.availableAt });
@@ -54,9 +55,9 @@ test("orders a calendar rotation and reassigns only one occurrence from task det
 	await getPrisma().householdMember.deleteMany({ where: { householdId, userId: userIds.member } });
 	await openTasks(page, householdId, "tab=manage&userId=all");
 	await details.click();
-	await editor.getByRole("button", { name: "Entire series" }).click();
+	await expect(editor.getByRole("radio", { name: "All upcoming" })).toBeChecked();
 	await editor.getByLabel("Assign to").selectOption({ label: "Same each time (Open)" });
-	await editor.getByRole("button", { name: "Save changes" }).click();
+	await editor.getByRole("button", { name: "Save", exact: true }).click();
 	await expect(editor).toBeHidden();
 	await expect(page.getByRole("row").filter({ hasText: label })).toContainText("Open");
 	expect(await occurrences()).toMatchObject([
@@ -126,13 +127,19 @@ test("reassigns a reopened turn while its recorded timing stays locked", async (
 
 	await openTasks(page, householdId, "tab=manage&userId=all");
 	await page.getByRole("button", { name: `Task details for ${label}` }).click();
-	const editor = page.getByRole("dialog", { name: `Task details for ${label}` });
-	await expect(editor.getByText("Timing is locked after a completion is recorded.")).toBeVisible();
-	await expect(editor.getByLabel("Show on To do")).toBeDisabled();
-	await expect(editor.getByRole("button", { name: "Save changes" })).toBeDisabled();
-	await expect(editor.getByRole("button", { name: "Skip occurrence" })).toHaveCount(0);
-	await editor.getByLabel("Assign to").selectOption({ label: USERS.approver.name });
-	await editor.getByRole("button", { name: "Save changes" }).click();
+	const editor = page.getByRole("dialog", { name: label });
+	await editor.getByRole("radio", { name: /^Just / }).check();
+	await expect(
+		editor.getByText("This one has already been marked done, so its time can't change (even if that's undone).", {
+			exact: false,
+		}),
+	).toBeVisible();
+	// The recorded timing reads as text, and the turn can't be skipped.
+	await expect(editor.getByRole("group", { name: "Due day" })).toHaveCount(0);
+	await expect(editor.getByRole("button", { name: "Save", exact: true })).toHaveAttribute("aria-disabled", "true");
+	await expect(editor.getByRole("button", { name: /^Skip / })).toHaveCount(0);
+	await editor.getByRole("radio", { name: `${USERS.approver.name} (you)` }).check();
+	await editor.getByRole("button", { name: "Save", exact: true }).click();
 	await expect(editor).toBeHidden();
 	expect(await prisma.assignedTask.findUnique({ where: { id: first.id } })).toMatchObject({
 		assignedToId: userIds.approver,

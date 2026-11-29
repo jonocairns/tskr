@@ -2,6 +2,7 @@ import { Temporal } from "@js-temporal/polyfill";
 import {
 	createLatestRunner,
 	foldDefaultOpening,
+	getKeptOpeningOutcome,
 	hasMoreTiming,
 	type KeptOpening,
 	withDefaultOpening,
@@ -99,6 +100,12 @@ describe("default opening", () => {
 			const unknown = { ...dailyKept, cutoff: null };
 			expect(resolve({ ...daily, by: "2026-12-02T00:00" }, unknown)).toBe(dailyKept.local);
 			expect(resolve({ ...daily, by: "2026-12-02T09:00" }, unknown)).toBe("2026-12-02T00:00");
+		});
+
+		it("says why the stored opening gives way", () => {
+			expect(getKeptOpeningOutcome({ ...daily, by: "2026-12-01T22:00" }, dailyKept)).toBe("kept");
+			expect(getKeptOpeningOutcome({ ...daily, by: "2026-11-30T09:00" }, dailyKept)).toBe("beforeOpening");
+			expect(getKeptOpeningOutcome({ ...daily, by: "2026-12-02T09:00" }, dailyKept)).toBe("afterCutoff");
 		});
 
 		it("leaves a chosen visibility time alone", () => {

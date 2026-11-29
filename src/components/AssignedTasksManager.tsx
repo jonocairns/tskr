@@ -537,7 +537,13 @@ export const AssignedTasksManager = ({
 
 	const renderTimingDetails = (task: AssignedTaskRow) =>
 		timingFormats ? (
-			<TaskTimingDetails householdId={householdId} id={task.id} label={task.presetLabel} {...timingFormats} />
+			<TaskTimingDetails
+				householdId={householdId}
+				id={task.id}
+				label={task.presetLabel}
+				entry="manage"
+				{...timingFormats}
+			/>
 		) : null;
 
 	const renderRepeats = (task: AssignedTaskRow, id?: string) =>

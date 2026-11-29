@@ -684,6 +684,7 @@ export const readTaskTimingDetails = async ({
 	return {
 		timeZone,
 		members: members.map(({ id, userId, user }) => ({ id, userId, user })),
+		viewerUserId: actor.userId,
 		canManage: actor.canManage,
 		isFlexible: task.isRecurring && !schedule,
 		seriesReminder: getReminderInput(seriesReminder, timeZone, false),

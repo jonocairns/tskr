@@ -18,19 +18,28 @@ export const foldDefaultOpening = (local: TaskTimingInput, scheduled: boolean) =
 // when the stored cutoff was chosen by the member and clearing it lets the server work out a new one.
 export type KeptOpening = { local: string; timeZone: string; cutoff: Date | null };
 
-// Mirrors the order checks the server applies when the opening is unchanged (`isValidTaskTiming`).
-const keepsOpening = ({ at, by, expires }: TaskTimingInput, { local, timeZone, cutoff }: KeptOpening) => {
+// Whether one occurrence keeps its stored opening, and if not, why: the new At or By falls before that opening, or
+// reaches the cutoff that comes with it. Mirrors the order checks the server applies when the opening is unchanged
+// (`isValidTaskTiming`).
+export const getKeptOpeningOutcome = (
+	{ at, by, expires }: TaskTimingInput,
+	{ local, timeZone, cutoff }: KeptOpening,
+) => {
 	const resolve = (value: string | Temporal.PlainDateTime) => resolveTaskLocal(value, timeZone).getTime();
 	const opens = resolve(local);
 	const planned = at ? resolve(at) : null;
 	const due = by ? resolve(by) : null;
-	if ((planned !== null && opens > planned) || (due !== null && opens > due)) return false;
+	if ((planned !== null && opens > planned) || (due !== null && opens > due)) return "beforeOpening" as const;
 	// A cutoff the member entered replaces the stored one.
-	if (expires) return true;
+	if (expires) return "kept" as const;
 	// Every repeat lasts at least a day, so a new default cutoff is never earlier than that.
 	const closes = cutoff?.getTime() ?? resolve(Temporal.PlainDateTime.from(local).add({ days: 1 }));
-	return !(planned !== null && planned >= closes) && !(due !== null && due > closes);
+	return (planned !== null && planned >= closes) || (due !== null && due > closes)
+		? ("afterCutoff" as const)
+		: ("kept" as const);
 };
+
+const keepsOpening = (timing: TaskTimingInput, kept: KeptOpening) => getKeptOpeningOutcome(timing, kept) === "kept";
 
 // An empty visibility field on calendar work resolves to the opening the server would derive. One occurrence keeps
 // the opening it already has, so moving its deadline does not hide open work or shift its cutoff. That opening gives

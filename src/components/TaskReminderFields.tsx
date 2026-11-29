@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/Input";
 import { useTranslation } from "@/lib/i18nClient";
 import type { ReminderInput } from "@/lib/taskReminders";
 
-const selectClass = "h-9 rounded-md border border-input bg-background px-2";
+const selectClass = "min-h-11 w-full max-w-80 rounded-md border border-input bg-background px-2 sm:min-h-9";
 
 export const TaskReminderFields = ({
 	initial,
@@ -15,6 +15,9 @@ export const TaskReminderFields = ({
 	requireRecipient,
 	canInherit,
 	onChange,
+	onModeChange,
+	bare = false,
+	recipientLabel,
 }: {
 	initial: ReminderInput;
 	scope: "occurrence" | "series" | "flexible";
@@ -23,19 +26,27 @@ export const TaskReminderFields = ({
 	requireRecipient: boolean;
 	canInherit: boolean;
 	onChange: () => void;
+	onModeChange?: (mode: ReminderInput["mode"]) => void;
+	// Inside a task details block, which supplies its own heading and spacing.
+	bare?: boolean;
+	recipientLabel?: string;
 }) => {
 	const { t } = useTranslation();
 	const fieldId = useId();
 	const [mode, setMode] = useState(initial.mode);
 
 	return (
-		<div className="grid gap-2 border-t pt-2" onChange={onChange}>
+		<div className={bare ? "grid gap-2" : "grid gap-2 border-t pt-2"} onChange={onChange}>
 			<label className="grid gap-1 text-sm">
 				{t("Remind me")}
 				<select
 					name="reminderMode"
 					value={mode}
-					onChange={(event) => setMode(event.target.value as ReminderInput["mode"])}
+					onChange={(event) => {
+						const next = event.target.value as ReminderInput["mode"];
+						setMode(next);
+						onModeChange?.(next);
+					}}
 					className={selectClass}
 				>
 					{canInherit ? <option value="INHERIT">{t("Use series reminder")}</option> : null}
@@ -99,7 +110,7 @@ export const TaskReminderFields = ({
 			) : null}
 			{isOpenTask && mode !== "OFF" && mode !== "INHERIT" ? (
 				<label className="grid gap-1 text-sm">
-					{t("Remind")}
+					{recipientLabel ?? t("Remind")}
 					<select
 						name="reminderRecipient"
 						className={selectClass}

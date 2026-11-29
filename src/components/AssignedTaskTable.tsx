@@ -152,6 +152,16 @@ export const AssignedTaskTable = ({
 	const lateTarget =
 		lateInput && latePreview.isSuccess && !latePreview.isFetching && !lateError ? latePreview.data : null;
 
+	// Someone else's task asks first, since the points go to whoever completes it.
+	const requestComplete = (entry: AssignedTaskEntry) => {
+		if (entry.assignedToOther) {
+			setConfirmEntry(entry);
+			setConfirmOpen(true);
+		} else {
+			handleComplete(entry.id);
+		}
+	};
+
 	const renderEntries = (groupEntries: AssignedTaskEntry[]) => (
 		// Fixed widths keep every group's columns aligned; the task column takes what is left.
 		<Table className="table-fixed">
@@ -223,6 +233,8 @@ export const AssignedTaskTable = ({
 											householdId={householdId}
 											id={entry.id}
 											label={entry.label}
+											points={entry.points}
+											onComplete={entry.state === "available" ? () => requestComplete(entry) : undefined}
 											{...{ dateFormat, timeFormat }}
 										/>
 									) : null}
@@ -276,14 +288,7 @@ export const AssignedTaskTable = ({
 										size="sm"
 										disabled={isPending}
 										aria-label={t("Complete {{task}}", { task: entry.label })}
-										onClick={() => {
-											if (entry.assignedToOther) {
-												setConfirmEntry(entry);
-												setConfirmOpen(true);
-											} else {
-												handleComplete(entry.id);
-											}
-										}}
+										onClick={() => requestComplete(entry)}
 									>
 										<CheckIcon className="h-4 w-4 sm:mr-2" />
 										<span className="hidden sm:inline">{t("Complete")}</span>
