@@ -11,7 +11,8 @@ type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0
 
 type Members = { id: string; userId: string; user: { name: string | null; email: string | null } }[];
 type MemberReach = { taskRemindersEnabled: boolean; hasPushDevice: boolean };
-type ReachMembers = (Members[number] & MemberReach)[];
+// Null when the viewer may not see another member's reach.
+type ReachMembers = (Members[number] & { taskRemindersEnabled: boolean | null; hasPushDevice: boolean | null })[];
 
 // Whether each member opted in to task reminders and has at least one device that can receive them.
 export const getMemberReminderReach = async (db: Pick<TransactionClient, "householdMember">, householdId: string) => {

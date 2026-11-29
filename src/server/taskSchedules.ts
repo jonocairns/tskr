@@ -84,13 +84,16 @@ const replaceableOccurrenceWhere = {
 
 type AssignmentMembers = Awaited<ReturnType<typeof getTaskAssignmentMembers>>;
 
-// Task details also report whether each member can receive a reminder.
-const getTimingMembers = async (db: Pick<TransactionClient, "householdMember">, householdId: string) => {
+// Task details also report whether each member can receive a reminder. Only approvers see other members' reach;
+// null means hidden.
+const getTimingMembers = async (db: Pick<TransactionClient, "householdMember">, householdId: string, actor: Actor) => {
 	const members = await getTaskAssignmentMembers(db, householdId);
 	const reach = await getMemberReminderReach(db, householdId);
 	return members.map((member) => ({
 		...member,
-		...(reach.get(member.id) ?? { taskRemindersEnabled: false, hasPushDevice: false }),
+		...(actor.canManage || member.userId === actor.userId
+			? (reach.get(member.id) ?? { taskRemindersEnabled: false, hasPushDevice: false })
+			: { taskRemindersEnabled: null, hasPushDevice: null }),
 	}));
 };
 
@@ -98,13 +101,28 @@ type TimingMembers = Awaited<ReturnType<typeof getTimingMembers>>;
 
 const getRotationReach = (rotation: { memberIds: string[] } | null | undefined, members: TimingMembers) =>
 	rotation?.memberIds.map((memberId) => {
+		// A former member can't receive reminders.
 		const member = members.find((candidate) => candidate.id === memberId);
 		return {
 			memberId,
-			taskRemindersEnabled: member?.taskRemindersEnabled ?? false,
-			hasPushDevice: member?.hasPushDevice ?? false,
+			taskRemindersEnabled: member ? member.taskRemindersEnabled : false,
+			hasPushDevice: member ? member.hasPushDevice : false,
 		};
 	}) ?? null;
+
+type Rotation = { memberIds: string[]; anchorPosition: number };
+
+// Index of the member whose turn a position is, before skipping departed members.
+const getRotationIndex = ({ memberIds, anchorPosition }: Rotation, position: number) =>
+	(((position - anchorPosition) % memberIds.length) + memberIds.length) % memberIds.length;
+
+// Task details list a rotation next person first. A list that keeps the same cycle from the next position is unchanged.
+const isSameRotation = (memberIds: string[] | null, original: Rotation | null, position: number) => {
+	if (!memberIds || !original) return !memberIds && !original;
+	if (memberIds.length !== original.memberIds.length) return false;
+	const start = getRotationIndex(original, position);
+	return memberIds.every((id, index) => id === original.memberIds[(start + index) % memberIds.length]);
+};
 
 const qualifyingOccurrenceLogWhere = {
 	revertedAt: null,
@@ -127,6 +145,8 @@ const getSeriesPredecessor = async (
 	position: number,
 	now: Date,
 	members: AssignmentMembers,
+	// The revised next opening when an edit replaces the version from this position.
+	nextOpening?: Date | null,
 ) => {
 	if (position < 1) return null;
 	const row = await db.assignedTask.findFirst({
@@ -135,11 +155,23 @@ const getSeriesPredecessor = async (
 	});
 	if (!row) return null;
 	const assignee = members.find((member) => member.userId === row.assignedToId);
+	// Mirror reviseScheduleTiming: only an open turn with a default cutoff and no recorded work or override moves.
+	const revised =
+		nextOpening &&
+		!row.hasExplicitExpiry &&
+		!row._count.logs &&
+		!row.occurrenceOverridden &&
+		row.availableAt &&
+		row.availableAt <= now
+			? getDefaultOccurrenceCutoff(nextOpening, row)
+			: null;
 	return {
 		position: position - 1,
 		dueAt: row.dueAt,
 		intendedAt: row.intendedAt,
 		expiresAt: row.expiresAt,
+		// The cutoff this edit sets, or null when it stays as it is.
+		revisedExpiresAt: revised && revised.getTime() !== row.expiresAt?.getTime() ? revised : null,
 		hasExplicitExpiry: row.hasExplicitExpiry,
 		hasLogs: row._count.logs > 0,
 		occurrenceOverridden: row.occurrenceOverridden,
@@ -320,8 +352,14 @@ const buildTemplate = (timing: TaskTimingInput, interval: number, position: numb
 		({ 43200: 28, 129600: 89, 525600: 365 } as Record<number, number>)[interval] ?? Infinity,
 	);
 	const end = opens.add({ days: shortestDays });
-	for (const value of [timing.at, timing.by, timing.expires]) {
-		if (value && Temporal.PlainDateTime.compare(value, end) > 0) {
+	// A planned time must come before the next opening, so consecutive turns never share it.
+	const limits = [
+		[timing.at, 0],
+		[timing.by, 1],
+		[timing.expires, 1],
+	] as const;
+	for (const [value, limit] of limits) {
+		if (value && Temporal.PlainDateTime.compare(value, end) >= limit) {
 			throw timingError("TASK_TIMING_OUTSIDE_INTERVAL", "Keep the task times within one repeat interval.");
 		}
 	}
@@ -456,6 +494,7 @@ const getSeriesPreview = async (
 		rotationChanged = false,
 		defaultChanged = false,
 		fromPosition,
+		openPosition,
 	}: {
 		members: AssignmentMembers;
 		defaultAssigneeId: string | null;
@@ -463,6 +502,8 @@ const getSeriesPreview = async (
 		rotationChanged?: boolean;
 		defaultChanged?: boolean;
 		fromPosition?: number;
+		// A position that starts already open, such as a one-off converted to start now.
+		openPosition?: number;
 	},
 ) => {
 	const current = schedule?.versions ?? [];
@@ -516,7 +557,8 @@ const getSeriesPreview = async (
 		reminderOverride: TaskReminder | null,
 	) => {
 		const { availableAt, expiresAt } = timing;
-		if (!availableAt || availableAt <= now || !expiresAt || expiresAt <= availableAt) return false;
+		const allowOpen = position === openPosition && Boolean(expiresAt && expiresAt > now);
+		if (!availableAt || (availableAt <= now && !allowOpen) || !expiresAt || expiresAt <= availableAt) return false;
 		candidates.push({ ...timing, availableAt, position, timeZone, assignedToId, reminderOverride });
 		return true;
 	};
@@ -555,7 +597,11 @@ const getSeriesPreview = async (
 	// Preview unseen positions and proposed edits without materializing or modifying any rows.
 	for (const [index, version] of versions.entries()) {
 		const end = versions[index + 1]?.firstPosition ?? Infinity;
-		const start = Math.max(version.firstPosition, getTaskSchedulePosition(version, now) + 1);
+		const upcoming = Math.max(version.firstPosition, getTaskSchedulePosition(version, now) + 1);
+		const start =
+			openPosition !== undefined && openPosition >= version.firstPosition && openPosition < upcoming
+				? openPosition
+				: upcoming;
 		let remaining = 2;
 		for (let position = start; position < end && remaining > 0; position++) {
 			if (
@@ -620,7 +666,7 @@ export const readTaskTimingDetails = async ({
 	const next = schedule ? getNextSeriesPosition(schedule.versions, now) : null;
 	const [occurrence, members] = await Promise.all([
 		getEditableOccurrence(prisma, context, now),
-		getTimingMembers(prisma, householdId),
+		getTimingMembers(prisma, householdId, actor),
 	]);
 	const predecessor =
 		schedule && next ? await getSeriesPredecessor(prisma, schedule, next.position, now, members) : null;
@@ -697,10 +743,7 @@ export const readTaskTimingDetails = async ({
 						anchorPosition: next.version.anchorPosition,
 					},
 					rotationMemberIds: rotation?.memberIds ?? null,
-					rotationNextIndex: rotation
-						? (((next.position - rotation.anchorPosition) % rotation.memberIds.length) + rotation.memberIds.length) %
-							rotation.memberIds.length
-						: null,
+					rotationNextIndex: rotation ? getRotationIndex(rotation, next.position) : null,
 					rotationReach: getRotationReach(rotation, members),
 					predecessor,
 					timing,
@@ -778,7 +821,8 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 			timing.expiresAt = keepsOpening && !task.hasExplicitExpiry ? task.expiresAt : null;
 			if (!timing.expiresAt && timing.availableAt?.getTime() === getTaskScheduleOpening(version, position).getTime()) {
 				const followingVersion = getVersion(schedule.versions, position + 1) ?? version;
-				timing.expiresAt = getTaskScheduleOpening(followingVersion, position + 1);
+				// Match lazy generation, which never closes a turn before its deadline.
+				timing.expiresAt = getDefaultOccurrenceCutoff(getTaskScheduleOpening(followingVersion, position + 1), timing);
 			}
 			if (!timing.expiresAt) {
 				const local = Temporal.PlainDateTime.from(opens);
@@ -824,7 +868,7 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 		interval === next.version.interval &&
 		sameLocalTiming({ ...edit.timing, show: opening }, canonical)
 	) {
-		return { scope: edit.scope, template: null, timeZone: zone };
+		return { scope: edit.scope, template: null, timeZone: zone, startsNow: false };
 	}
 	let template = buildTemplate(edit.timing, interval, position, zone);
 	const requested = resolveTaskTiming({ ...edit.timing, show: template.opensLocal }, zone);
@@ -843,11 +887,12 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 		!schedule && task.isRecurring
 			? getAssignedTaskPeriodBounds(now, task.cadenceIntervalMinutes, timeZone).periodEnd
 			: now;
-	if (edit.startNow) {
-		// Position 0 must already be open and still ahead of its deadline (or planned time).
-		const first = getTaskScheduleTiming(template, 0);
+	// An open position 0 must still be ahead of its deadline (or planned time). A future one starts at 0 anyway.
+	const first = edit.startNow ? getTaskScheduleTiming(template, 0) : null;
+	const startsNow = Boolean(first?.availableAt && first.availableAt <= now);
+	if (first && startsNow) {
 		const deadline = first.dueAt ?? first.intendedAt;
-		if (!first.availableAt || first.availableAt > now || !deadline || deadline <= now) {
+		if (!deadline || deadline <= now) {
 			throw timingError("TASK_TIMING_UNAVAILABLE", "The first occurrence is not open now.");
 		}
 	} else if (!next && requested.availableAt && requested.availableAt < cutoff) {
@@ -859,10 +904,20 @@ const planTimingEdit = (context: TimingContext, edit: TimingEdit, now: Date) => 
 	assertTimingOrder(timing);
 	if (next && timing.availableAt && timing.availableAt < now)
 		throw timingError("TASK_TIMING_PAST", "Choose a future time for the series.");
-	return { scope: edit.scope, template, timeZone: zone };
+	return { scope: edit.scope, template, timeZone: zone, startsNow };
 };
 
 type TimingRequest = { householdId: string; id: string; actor: Actor; edit: TimingEdit };
+
+// Task details can echo the current assignee; treat that as no change before any permission or rotation checks.
+const withoutUnchangedDefault = ({ task, schedule }: TimingContext, edit: TimingEdit, members: AssignmentMembers) => {
+	const memberId = edit.defaultAssigneeMemberId;
+	if (memberId === undefined) return edit;
+	const userId = memberId === null ? null : members.find((member) => member.id === memberId)?.userId;
+	return userId !== undefined && userId === (schedule?.source ?? task).assignedToId
+		? { ...edit, defaultAssigneeMemberId: undefined }
+		: edit;
+};
 
 // A fixed assignee chosen in task details. Calendar occurrences use their own reassignment instead.
 const resolveDefaultAssignee = ({ task, actor }: TimingContext, edit: TimingEdit, members: AssignmentMembers) => {
@@ -890,13 +945,14 @@ const planSeriesAssignment = (
 	const next = schedule ? getNextSeriesPosition(schedule.versions, now) : null;
 	const originalRotation = next && readTaskRotation(next.version);
 	const rotationChanged =
-		memberIds !== undefined && JSON.stringify(memberIds) !== JSON.stringify(originalRotation?.memberIds ?? null);
+		memberIds !== undefined && !isSameRotation(memberIds, originalRotation ?? null, next?.position ?? 0);
 	if (rotationChanged) {
 		if (!members.some((member) => member.userId === actor.userId && member.role !== "DOER")) {
 			throw new TRPCError({ code: "FORBIDDEN", message: "Only approvers can change scheduled assignments." });
 		}
 		if (memberIds) assertTaskAssignmentMembers(members, memberIds);
 	}
+	// The first listed member takes the next position, so an edited list continues from the next turn.
 	const rotation =
 		rotationChanged && memberIds !== undefined
 			? memberIds && { memberIds, anchorPosition: next?.position ?? 0 }
@@ -926,12 +982,14 @@ const planSeriesAssignment = (
 const getTimingEditPreview = async (
 	db: Pick<TransactionClient, "assignedTask" | "householdMember">,
 	context: TimingContext,
-	edit: TimingEdit,
+	requested: TimingEdit,
 	now: Date,
 ) => {
 	const { task, schedule } = context;
-	const plan = planTimingEdit(context, edit, now);
-	const members = await getTimingMembers(db, task.householdId);
+	const members = await getTimingMembers(db, task.householdId, context.actor);
+	const edit = withoutUnchangedDefault(context, requested, members);
+	// An echoed assignee still counts as a details-only save, so it never locks an unchanged task.
+	const plan = planTimingEdit(context, requested, now);
 	const defaultAssignedToId = resolveDefaultAssignee(context, edit, members);
 	const seriesReminder = getSeriesReminder(schedule);
 	const reassignedToId = await resolveOccurrenceReassignment(db, context, edit.occurrenceAssignee, now);
@@ -940,7 +998,10 @@ const getTimingEditPreview = async (
 			? planSeriesAssignment(context, plan.template, edit.rotationMemberIds, defaultAssignedToId, members, now)
 			: null;
 	const { timing, following } = series
-		? await getSeriesPreview(db, schedule, now, series)
+		? await getSeriesPreview(db, schedule, now, {
+				...series,
+				openPosition: plan.scope === "series" && plan.startsNow ? 0 : undefined,
+			})
 		: { timing: null, following: null };
 	const assignee =
 		plan.scope === "series"
@@ -987,7 +1048,16 @@ const getTimingEditPreview = async (
 		series && next && schedule
 			? {
 					position: next.position,
-					predecessor: await getSeriesPredecessor(db, schedule, next.position, now, members),
+					predecessor: await getSeriesPredecessor(
+						db,
+						schedule,
+						next.position,
+						now,
+						members,
+						plan.scope === "series" && plan.template
+							? getTaskScheduleOpening(plan.template, plan.template.firstPosition)
+							: null,
+					),
 					rotationReach: getRotationReach(series.rotation, members),
 				}
 			: series
@@ -1065,8 +1135,9 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 		// One-off and flexible tasks follow Manage's assignee rules.
 		const reassignsTask =
 			plan.scope !== "series" && defaultAssignedToId !== undefined && defaultAssignedToId !== task.assignedToId;
+		// Snapshot earlier logs' assignee so Done keeps the person who did them.
+		if (reassignsTask) await updateTaskOccurrenceAssignee(tx, task, defaultAssignedToId);
 		if (plan.scope === "flexible") {
-			if (reassignsTask) await tx.assignedTask.update({ where: { id }, data: { assignedToId: defaultAssignedToId } });
 			await writeTaskReminder(tx, reminderTaskId, write);
 			return result;
 		}
@@ -1076,13 +1147,12 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 			if (reassignedToId !== undefined && reassignedToId !== task.assignedToId) {
 				await updateTaskOccurrenceAssignee(tx, task, reassignedToId);
 			}
-			if (changesTiming || reassignment !== undefined || reassignsTask) {
+			if (changesTiming || reassignment !== undefined) {
 				await tx.assignedTask.update({
 					where: { id },
 					data: {
 						...(changesTiming && { ...plan.timing, occurrenceOverridden: Boolean(schedule) }),
 						...(reassignment !== undefined && { occurrenceAssigneeOverride: reassignment ?? Prisma.DbNull }),
-						...(reassignsTask && { assignedToId: defaultAssignedToId }),
 					},
 				});
 			}
@@ -1099,7 +1169,7 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 				await refreshScheduleAssignees(tx, { ...schedule, source }, now, members, series.fromPosition);
 				await materializeHouseholdTaskOccurrences(tx, { householdId, presetId: task.presetId, at: now });
 			}
-			return result;
+			return withSavedPredecessor(tx, schedule, result, now, members);
 		}
 		const { rotation, ...timingFields } = template;
 		const versionData = { ...timingFields, rotation: rotation ?? Prisma.DbNull };
@@ -1144,8 +1214,24 @@ export const saveTaskTiming = async ({ householdId, id, actor, edit }: TimingReq
 			}
 		}
 		await materializeHouseholdTaskOccurrences(tx, { householdId, presetId: task.presetId, at: now });
-		return result;
+		return withSavedPredecessor(tx, schedule, result, now, members);
 	});
+
+type TimingPreviewResult = Awaited<ReturnType<typeof getTimingEditPreview>>["result"];
+
+// A save reports the predecessor as written, keeping the cutoff this edit set.
+const withSavedPredecessor = async (
+	tx: TransactionClient,
+	schedule: Schedule | null,
+	result: TimingPreviewResult,
+	now: Date,
+	members: AssignmentMembers,
+) => {
+	if (!schedule || result.series?.position == null) return result;
+	const saved = await getSeriesPredecessor(tx, schedule, result.series.position, now, members);
+	const revisedExpiresAt = result.series.predecessor?.revisedExpiresAt ?? null;
+	return { ...result, series: { ...result.series, predecessor: saved && { ...saved, revisedExpiresAt } } };
+};
 
 const reviseScheduleTiming = async (
 	tx: TransactionClient,
