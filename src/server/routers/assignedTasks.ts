@@ -109,11 +109,16 @@ const taskTimingEditSchema = completeAssignedTaskSchema
 		reminder: reminderInputSchema.optional(),
 		rotationMemberIds: rotationMemberIdsSchema.nullish(),
 		occurrenceAssignee: occurrenceAssigneeSchema.nullish(),
+		// A fixed assignee by membership ID; null leaves the task Open.
+		defaultAssigneeMemberId: z.string().min(1).nullable().optional(),
+		// Converting a one-off whose first turn is already open puts that turn on To do now.
+		startNow: z.boolean().optional(),
 	})
 	.refine(
 		(input) =>
 			(input.occurrenceAssignee === undefined || input.scope === "occurrence") &&
-			(input.rotationMemberIds === undefined || input.scope === "series"),
+			(input.rotationMemberIds === undefined || input.scope === "series") &&
+			(!input.startNow || input.scope === "series"),
 	);
 
 const getTimingActor = (ctx: { session: { user: { id: string } }; household: { membership: { role: string } } }) => ({

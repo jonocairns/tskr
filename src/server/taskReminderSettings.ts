@@ -10,6 +10,29 @@ import { timingError } from "@/server/taskTimingErrors";
 type TransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
 type Members = { id: string; userId: string; user: { name: string | null; email: string | null } }[];
+type MemberReach = { taskRemindersEnabled: boolean; hasPushDevice: boolean };
+type ReachMembers = (Members[number] & MemberReach)[];
+
+// Whether each member opted in to task reminders and has at least one device that can receive them.
+export const getMemberReminderReach = async (db: Pick<TransactionClient, "householdMember">, householdId: string) => {
+	const rows = await db.householdMember.findMany({
+		where: { householdId },
+		select: {
+			id: true,
+			notificationPreference: { select: { taskReminders: true } },
+			user: { select: { _count: { select: { pushSubscriptions: true } } } },
+		},
+	});
+	return new Map<string, MemberReach>(
+		rows.map((row) => [
+			row.id,
+			{
+				taskRemindersEnabled: row.notificationPreference?.taskReminders ?? false,
+				hasPushDevice: row.user._count.pushSubscriptions > 0,
+			},
+		]),
+	);
+};
 type Rule = Omit<TaskReminder, "taskId">;
 
 export const getReminderRecipient = <Member extends { id: string; userId: string }>(
@@ -96,7 +119,7 @@ export const getReminderPreview = (
 	task: PreviewTask | null,
 	now: Date,
 	timeZone: string,
-	members: Members,
+	members: ReachMembers,
 ) => {
 	if (!rule || rule.mode === "OFF" || !task) return null;
 	const recipient = getReminderRecipient(members, task.assignedToId, rule.openRecipientMemberId);
@@ -108,7 +131,15 @@ export const getReminderPreview = (
 	return {
 		at: timing?.at ?? null,
 		inWindow: Boolean(timing?.inWindow && now < timing.expiresAt),
-		recipient: recipient ? { name: recipient.user.name, email: recipient.user.email } : null,
+		recipient: recipient
+			? {
+					memberId: recipient.id,
+					name: recipient.user.name,
+					email: recipient.user.email,
+					taskRemindersEnabled: recipient.taskRemindersEnabled,
+					hasPushDevice: recipient.hasPushDevice,
+				}
+			: null,
 	};
 };
 

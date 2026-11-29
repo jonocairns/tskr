@@ -1,4 +1,4 @@
-import { getTaskSchedulePosition, getTaskScheduleTiming } from "@/lib/taskSchedule";
+import { getDefaultOccurrenceCutoff, getTaskSchedulePosition, getTaskScheduleTiming } from "@/lib/taskSchedule";
 import { resolveTaskLocal } from "@/lib/taskTiming";
 
 test("uses the first valid time after a DST gap, including a half-hour transition", () => {
@@ -57,4 +57,20 @@ test("a fold across midnight does not rewind the latest canonical position", () 
 	for (const at of ["2009-11-01T03:00:00Z", "2009-11-01T03:01:00Z", "2009-11-01T04:00:00Z"]) {
 		expect(getTaskSchedulePosition(version, new Date(at))).toBe(1);
 	}
+});
+
+test("a default cutoff never closes before the deadline and stays after a planned time", () => {
+	const opening = new Date("2026-11-25T00:00:00Z");
+	const later = new Date("2026-11-25T07:00:00Z");
+	expect(getDefaultOccurrenceCutoff(opening, { dueAt: null, intendedAt: null })).toEqual(opening);
+	expect(getDefaultOccurrenceCutoff(opening, { dueAt: new Date("2026-11-24T07:00:00Z"), intendedAt: null })).toEqual(
+		opening,
+	);
+	expect(getDefaultOccurrenceCutoff(opening, { dueAt: later, intendedAt: null })).toEqual(later);
+	expect(getDefaultOccurrenceCutoff(opening, { dueAt: null, intendedAt: later })).toEqual(
+		new Date("2026-11-25T07:01:00Z"),
+	);
+	expect(getDefaultOccurrenceCutoff(opening, { dueAt: later, intendedAt: later })).toEqual(
+		new Date("2026-11-25T07:01:00Z"),
+	);
 });

@@ -33,6 +33,17 @@ export const getTaskScheduleLocal = (template: TaskScheduleTemplate, position: n
 export const getTaskScheduleOpening = (template: TaskScheduleTemplate, position: number) =>
 	resolveTaskLocal(getTaskScheduleLocal(template, position).show, template.timeZone);
 
+// A default cutoff follows the next opening, but never closes a turn before its deadline (or planned time).
+export const getDefaultOccurrenceCutoff = (
+	nextOpening: Date,
+	{ dueAt, intendedAt }: { dueAt: Date | null; intendedAt: Date | null },
+) => {
+	const deadline = dueAt ?? intendedAt;
+	const cutoff = deadline && deadline > nextOpening ? deadline : nextOpening;
+	// A planned time must stay strictly before its cutoff.
+	return intendedAt?.getTime() === cutoff.getTime() ? new Date(cutoff.getTime() + 60_000) : cutoff;
+};
+
 export const getTaskScheduleTiming = (
 	template: TaskScheduleTemplate,
 	position: number,
@@ -42,7 +53,8 @@ export const getTaskScheduleTiming = (
 	const timing = resolveTaskTiming(local, template.timeZone);
 	return {
 		...timing,
-		expiresAt: timing.expiresAt ?? getTaskScheduleOpening(followingTemplate, position + 1),
+		expiresAt:
+			timing.expiresAt ?? getDefaultOccurrenceCutoff(getTaskScheduleOpening(followingTemplate, position + 1), timing),
 	};
 };
 
