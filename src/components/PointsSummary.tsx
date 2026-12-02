@@ -2,14 +2,16 @@
 
 import { CheckCircle2Icon, ChevronDownIcon, LockIcon, TrophyIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type CSSProperties, type ReactNode, useEffect, useId, useState, useTransition } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState, useTransition } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { DashboardCard } from "@/components/ui/DashboardCard";
 import { Progress } from "@/components/ui/Progress";
+import { ToastAction } from "@/components/ui/Toast";
 import { useRelativeWhen } from "@/hooks/useRelativeWhen";
 import { useToast } from "@/hooks/useToast";
+import { celebrate, clearConfetti, preloadConfetti } from "@/lib/confetti";
 import { type DateFormat, formatDate, type TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import {
@@ -101,11 +103,46 @@ export const PointsSummary = ({
 		return () => clearTimeout(timer);
 	}, [rewardClaimAllowance, router]);
 
-	const claimMutation = trpc.claim.claimReward.useMutation({
+	const claimOriginRef = useRef<DOMRect | null>(null);
+	const undoClaimMutation = trpc.logs.updateStatus.useMutation({
 		onSuccess: () => {
+			toast({
+				title: t("Claim undone"),
+				description: t("We returned {{points}} points.", { points: formatPoints(threshold) }),
+			});
+			startTransition(() => router.refresh());
+		},
+		onError: (error) => {
+			toast({
+				title: t("Unable to undo"),
+				description: error.message ?? t("Try again shortly."),
+				variant: "destructive",
+			});
+			startTransition(() => router.refresh());
+		},
+	});
+	const claimMutation = trpc.claim.claimReward.useMutation({
+		onSuccess: ({ entry }) => {
+			void celebrate(claimOriginRef.current);
+			// The toast stays clickable during its exit animation; send one revert per tap.
+			let undoRequested = false;
 			toast({
 				title: t("Reward claimed"),
 				description: t("We deducted {{points}} points. Nice work!", { points: formatPoints(threshold) }),
+				duration: 8000,
+				action: (
+					<ToastAction
+						altText={t("Undo from History")}
+						onClick={() => {
+							if (undoRequested) return;
+							undoRequested = true;
+							clearConfetti();
+							undoClaimMutation.mutate({ id: entry.id, action: "revert" });
+						}}
+					>
+						{t("Undo")}
+					</ToastAction>
+				),
 			});
 			startTransition(() => router.refresh());
 		},
@@ -233,11 +270,14 @@ export const PointsSummary = ({
 		headline,
 		caption,
 		aside,
+		indentAside = true,
 	}: {
 		tone: "ready" | "blocked";
 		headline: string;
 		caption?: ReactNode;
 		aside?: ReactNode;
+		// Text asides line up with the headline; a full-width button spans the banner instead.
+		indentAside?: boolean;
 	}) => ({
 		headline,
 		element: (
@@ -265,7 +305,7 @@ export const PointsSummary = ({
 							{caption}
 						</div>
 					</div>
-					{aside ? <div className="pl-8 md:shrink-0 md:pl-0">{aside}</div> : null}
+					{aside ? <div className={cn("md:shrink-0 md:pl-0", indentAside && "pl-8")}>{aside}</div> : null}
 				</div>
 				{ruleList(blockingRows, "border-t border-current/10 px-4")}
 				{otherLimits("border-t border-current/10 bg-card text-foreground")}
@@ -322,13 +362,18 @@ export const PointsSummary = ({
 							rules.length === 0 ? (
 								<p className="text-sm text-muted-foreground">{t("No claim limits, only points needed")}</p>
 							) : null,
+						indentAside: false,
 						aside: (
 							<Button
 								size="lg"
 								className="w-full md:w-auto"
 								aria-busy={isBusy}
 								disabled={isBusy}
-								onClick={() => claimMutation.mutate({ householdId })}
+								onClick={(event) => {
+									claimOriginRef.current = event.currentTarget.getBoundingClientRect();
+									preloadConfetti();
+									claimMutation.mutate({ householdId });
+								}}
 							>
 								{claimMutation.isPending
 									? t("Claiming...")

@@ -60,6 +60,15 @@ test("claims a reward once the balance reaches the threshold", async ({ page }) 
 	await expectBalance(page, 0);
 	await expect(page.getByText("50 pts to your next reward", { exact: true })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Claim reward" })).toHaveCount(0);
+
+	// Undo from the toast refunds the claim.
+	await page
+		.getByRole("region", { name: /Notifications/ })
+		.getByRole("button", { name: "Undo" })
+		.click();
+	await expect(history(page).getByRole("row", { name: /Reward claimed/ })).toContainText("Reverted");
+	await expectBalance(page, 50);
+	await expect(page.getByRole("button", { name: /^Claim reward/ })).toBeVisible();
 });
 
 test.describe("for a viewer outside the household time zone", () => {
