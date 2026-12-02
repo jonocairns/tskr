@@ -6,6 +6,7 @@ describe("getRewardBadgeState", () => {
 			kind: "progress",
 			meterPoints: 38,
 			progress: 76,
+			full: false,
 		});
 	});
 
@@ -14,6 +15,7 @@ describe("getRewardBadgeState", () => {
 			kind: "progress",
 			meterPoints: -10,
 			progress: 0,
+			full: false,
 		});
 	});
 
@@ -23,6 +25,7 @@ describe("getRewardBadgeState", () => {
 			count: 1,
 			meterPoints: 0,
 			progress: 0,
+			full: false,
 		});
 	});
 
@@ -32,6 +35,7 @@ describe("getRewardBadgeState", () => {
 			count: 1,
 			meterPoints: 13,
 			progress: 26,
+			full: false,
 		});
 	});
 
@@ -41,15 +45,37 @@ describe("getRewardBadgeState", () => {
 			count: 2,
 			meterPoints: 8,
 			progress: 16,
+			full: false,
 		});
 	});
 
-	test("caps ready rewards at the remaining claim allowance", () => {
+	test("caps ready rewards at the remaining allowance and shows the balance on a full ring", () => {
 		expect(getRewardBadgeState({ points: 160, threshold: 50, claimsRemaining: 1 })).toEqual({
 			kind: "ready",
 			count: 1,
-			meterPoints: 10,
-			progress: 20,
+			meterPoints: 160,
+			progress: 100,
+			full: true,
+		});
+	});
+
+	test("is allowance-bound when the points cover exactly the claims left", () => {
+		expect(getRewardBadgeState({ points: 108, threshold: 50, claimsRemaining: 2 })).toEqual({
+			kind: "ready",
+			count: 2,
+			meterPoints: 108,
+			progress: 100,
+			full: true,
+		});
+	});
+
+	test("keeps counting towards another reward while the allowance has room for it", () => {
+		expect(getRewardBadgeState({ points: 108, threshold: 50, claimsRemaining: 3 })).toEqual({
+			kind: "ready",
+			count: 2,
+			meterPoints: 8,
+			progress: 16,
+			full: false,
 		});
 	});
 
@@ -57,33 +83,27 @@ describe("getRewardBadgeState", () => {
 		expect(getRewardBadgeState({ points: 60, threshold: 50, claimsRemaining: 5 })).toMatchObject({
 			kind: "ready",
 			count: 1,
+			full: false,
 		});
 	});
 
-	test("is paused when no claims remain but still counts towards the next reward", () => {
+	test("is paused when no claims remain, showing the balance on a full ring", () => {
 		expect(getRewardBadgeState({ points: 55, threshold: 50, claimsRemaining: 0 })).toEqual({
 			kind: "limited",
 			count: 1,
-			meterPoints: 5,
-			progress: 10,
+			meterPoints: 55,
+			progress: 100,
+			full: true,
 		});
 	});
 
-	test("pauses with several rewards banked, counting them and keeping the carryover", () => {
+	test("pauses with several rewards banked, counting them", () => {
 		expect(getRewardBadgeState({ points: 160, threshold: 50, claimsRemaining: 0 })).toEqual({
 			kind: "limited",
 			count: 3,
-			meterPoints: 10,
-			progress: 20,
-		});
-	});
-
-	test("counts banked rewards when paused at an exact multiple", () => {
-		expect(getRewardBadgeState({ points: 100, threshold: 50, claimsRemaining: 0 })).toEqual({
-			kind: "limited",
-			count: 2,
-			meterPoints: 0,
-			progress: 0,
+			meterPoints: 160,
+			progress: 100,
+			full: true,
 		});
 	});
 
@@ -100,6 +120,7 @@ describe("getRewardBadgeState", () => {
 			count: 2,
 			meterPoints: 0,
 			progress: 0,
+			full: false,
 		});
 	});
 
@@ -109,6 +130,7 @@ describe("getRewardBadgeState", () => {
 			count: 1,
 			meterPoints: 499,
 			progress: 100,
+			full: false,
 		});
 	});
 

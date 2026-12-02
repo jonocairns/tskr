@@ -37,6 +37,16 @@ export function getPointsSummaryMetrics({ points, threshold }: Input): PointsSum
 	};
 }
 
+// Once the points cover every claim the allowance still permits, more points unlock nothing until it
+// resets, so progress towards another reward would mislead.
+export const isAllowanceBound = ({
+	rewardsAvailable,
+	claimsRemaining,
+}: {
+	rewardsAvailable: number;
+	claimsRemaining: number | null;
+}) => rewardsAvailable > 0 && claimsRemaining !== null && rewardsAvailable >= claimsRemaining;
+
 type ClaimRule = { id: string; remaining: number; changesAt: string | null };
 
 type ClaimStatusInput = {
