@@ -1,4 +1,10 @@
-import { getBarEdgeColors, getClaimStatus, getPointsSummaryMetrics, getRulePlacement } from "../src/lib/pointsSummary";
+import {
+	getBarEdgeColors,
+	getClaimStatus,
+	getPointsSummaryMetrics,
+	getRulePlacement,
+	isAllowanceBound,
+} from "../src/lib/pointsSummary";
 
 describe("getPointsSummaryMetrics", () => {
 	describe("basic functionality", () => {
@@ -658,6 +664,26 @@ describe("getPointsSummaryMetrics", () => {
 				showCarryover: true,
 			});
 		});
+	});
+});
+
+describe("isAllowanceBound", () => {
+	test("is false without a claim limit", () => {
+		expect(isAllowanceBound({ rewardsAvailable: 9, claimsRemaining: null })).toBe(false);
+	});
+
+	test("is true once the points cover every remaining claim", () => {
+		expect(isAllowanceBound({ rewardsAvailable: 9, claimsRemaining: 2 })).toBe(true);
+		expect(isAllowanceBound({ rewardsAvailable: 2, claimsRemaining: 2 })).toBe(true);
+		expect(isAllowanceBound({ rewardsAvailable: 1, claimsRemaining: 0 })).toBe(true);
+	});
+
+	test("is false while the allowance has room for another reward", () => {
+		expect(isAllowanceBound({ rewardsAvailable: 2, claimsRemaining: 3 })).toBe(false);
+	});
+
+	test("is false when the points cover no reward", () => {
+		expect(isAllowanceBound({ rewardsAvailable: 0, claimsRemaining: 0 })).toBe(false);
 	});
 });
 

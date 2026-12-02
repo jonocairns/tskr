@@ -19,6 +19,7 @@ import {
 	getClaimStatus,
 	getPointsSummaryMetrics,
 	getRulePlacement,
+	isAllowanceBound,
 	SUBDUED_FILL_ALPHA,
 } from "@/lib/pointsSummary";
 import type { getRewardClaimAllowance } from "@/lib/rewardClaimLimits";
@@ -87,6 +88,11 @@ export const PointsSummary = ({
 	const canClaim = hasEnoughPoints && !limitReached && threshold > 0;
 	const isPaused = hasEnoughPoints && limitReached;
 	const isBlockedBelow = !hasEnoughPoints && limitReached;
+	// When the allowance, not points, stops further claims, progress towards another reward means nothing.
+	const allowanceBound =
+		hasEnoughPoints &&
+		threshold > 0 &&
+		isAllowanceBound({ rewardsAvailable, claimsRemaining: rewardClaimAllowance?.remaining ?? null });
 	const resolvedTimeZone = resolveTimeZone(timeZone);
 	const rules = rewardClaimAllowance?.rules ?? [];
 	const { blocking, inline, hidden } = getRulePlacement({ rules, blockingRuleIds, limitingRuleId });
@@ -361,6 +367,11 @@ export const PointsSummary = ({
 						caption:
 							rules.length === 0 ? (
 								<p className="text-sm text-muted-foreground">{t("No claim limits, only points needed")}</p>
+							) : allowanceBound && rewardsAvailable > claimableRewards ? (
+								// Matches the paused banner, which counts rewards the points cover.
+								<p className="text-sm text-muted-foreground">
+									{t("Your points cover {{count}} rewards", { count: rewardsAvailable })}
+								</p>
 							) : null,
 						indentAside: false,
 						aside: (
@@ -388,7 +399,7 @@ export const PointsSummary = ({
 	// One sentence shape wherever the meter shows; the banner already states a blocked shortfall.
 	const meterCaption = isZeroState
 		? t("No tasks logged yet")
-		: isBlockedBelow
+		: isBlockedBelow || allowanceBound
 			? null
 			: meterDemoted
 				? t("{{points}} pts to another reward", { points: formatPoints(nextRewardPointsToGo) })
@@ -418,36 +429,39 @@ export const PointsSummary = ({
 				</p>
 				{claimBanner?.element ?? null}
 
-				{threshold > 0 ? (
+				{/* An allowance-bound meter hides; the cost stays while the claim button is absent. */}
+				{threshold > 0 && !(allowanceBound && canClaim) ? (
 					<div className="space-y-2">
-						<Progress
-							value={meterPoints}
-							max={threshold}
-							aria-label={showCarryover ? t("Progress to another reward") : t("Progress to your next reward")}
-							getValueLabel={(value, max) =>
-								t("{{points}} of {{threshold}} pts", { points: formatPoints(value), threshold: formatPoints(max) })
-							}
-							className={cn(meterDemoted ? "h-1.5" : "h-2.5", "bg-primary/15 dark:bg-primary/20")}
-							indicatorClassName={cn(
-								"rounded-full",
-								// Dimmed whenever claiming is blocked, whatever the balance; both stay 3:1 against the track.
-								limitReached && !customFill && "bg-stone-500 dark:bg-zinc-400",
-								edges?.light && "shadow-[inset_0_0_0_1.5px_var(--bar-edge-light)]",
-								edges?.dark && "dark:shadow-[inset_0_0_0_1.5px_var(--bar-edge-dark)]",
-								edges && !edges.dark && "dark:shadow-none",
-							)}
-							indicatorStyle={
-								customFill
-									? ({
-											backgroundColor: subdued
-												? `color-mix(in srgb, ${customFill} ${SUBDUED_FILL_ALPHA * 100}%, transparent)`
-												: customFill,
-											"--bar-edge-light": edges?.light ?? undefined,
-											"--bar-edge-dark": edges?.dark ?? undefined,
-										} as CSSProperties)
-									: undefined
-							}
-						/>
+						{allowanceBound ? null : (
+							<Progress
+								value={meterPoints}
+								max={threshold}
+								aria-label={showCarryover ? t("Progress to another reward") : t("Progress to your next reward")}
+								getValueLabel={(value, max) =>
+									t("{{points}} of {{threshold}} pts", { points: formatPoints(value), threshold: formatPoints(max) })
+								}
+								className={cn(meterDemoted ? "h-1.5" : "h-2.5", "bg-primary/15 dark:bg-primary/20")}
+								indicatorClassName={cn(
+									"rounded-full",
+									// Dimmed whenever claiming is blocked, whatever the balance; both stay 3:1 against the track.
+									limitReached && !customFill && "bg-stone-500 dark:bg-zinc-400",
+									edges?.light && "shadow-[inset_0_0_0_1.5px_var(--bar-edge-light)]",
+									edges?.dark && "dark:shadow-[inset_0_0_0_1.5px_var(--bar-edge-dark)]",
+									edges && !edges.dark && "dark:shadow-none",
+								)}
+								indicatorStyle={
+									customFill
+										? ({
+												backgroundColor: subdued
+													? `color-mix(in srgb, ${customFill} ${SUBDUED_FILL_ALPHA * 100}%, transparent)`
+													: customFill,
+												"--bar-edge-light": edges?.light ?? undefined,
+												"--bar-edge-dark": edges?.dark ?? undefined,
+											} as CSSProperties)
+										: undefined
+								}
+							/>
+						)}
 						<div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
 							{meterCaption ? (
 								<span className={meterDemoted ? "text-muted-foreground" : "font-medium"}>{meterCaption}</span>

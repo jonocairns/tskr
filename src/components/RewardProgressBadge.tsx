@@ -79,26 +79,27 @@ export const RewardProgressBadge = ({
 
 	const meter = { points: format(state.meterPoints), threshold: format(threshold) };
 	// Each label starts with or contains the visible numbers so voice control can target the badge by what it shows.
+	// A full ring shows the balance: the claim allowance, not points, stands between the user and more rewards.
 	const label =
 		state.kind === "ready"
-			? state.count === 1
-				? t("Reward ready, {{points}} / {{threshold}} points towards another reward", meter)
-				: t("{{count}} rewards ready, {{points}} / {{threshold}} points towards another reward", {
-						count: state.count,
-						points: meter.points,
-						threshold: meter.threshold,
-					})
+			? state.full
+				? state.count === 1
+					? t("Reward ready, {{points}} points", meter)
+					: t("{{count}} rewards ready, {{points}} points", { count: state.count, points: meter.points })
+				: state.count === 1
+					? t("Reward ready, {{points}} / {{threshold}} points towards another reward", meter)
+					: t("{{count}} rewards ready, {{points}} / {{threshold}} points towards another reward", {
+							count: state.count,
+							points: meter.points,
+							threshold: meter.threshold,
+						})
 			: state.kind === "limited"
 				? state.count === 1
-					? t("Claiming is paused, {{points}} / {{threshold}} points towards another reward", meter)
-					: t(
-							"Claiming is paused, enough points for {{count}} rewards, {{points}} / {{threshold}} points towards another reward",
-							{
-								count: state.count,
-								points: meter.points,
-								threshold: meter.threshold,
-							},
-						)
+					? t("Claiming is paused, {{points}} points", meter)
+					: t("Claiming is paused, enough points for {{count}} rewards, {{points}} points", {
+							count: state.count,
+							points: meter.points,
+						})
 				: t("{{points}} / {{threshold}} points towards your next reward", meter);
 
 	return (
@@ -143,7 +144,9 @@ export const RewardProgressBadge = ({
 					fill="none"
 					strokeWidth="3"
 					strokeDasharray={RING_CIRCUMFERENCE}
-					strokeDashoffset={RING_CIRCUMFERENCE * (1 - Math.min(state.progress, MAX_PROGRESS_RING) / 100)}
+					strokeDashoffset={
+						RING_CIRCUMFERENCE * (1 - Math.min(state.progress, state.full ? 100 : MAX_PROGRESS_RING) / 100)
+					}
 					className={cn(
 						"motion-safe:transition-[stroke-dashoffset] motion-safe:duration-700",
 						state.kind === "ready"
@@ -158,16 +161,18 @@ export const RewardProgressBadge = ({
 			</svg>
 			<span aria-hidden="true" className={tight && state.kind !== "progress" ? "max-[389px]:hidden" : undefined}>
 				{meter.points}
-				<span
-					className={cn(
-						"font-normal",
-						state.kind === "ready" ? null : "text-muted-foreground",
-						// Ready and paused badges carry an icon too, so they need the room on slightly wider phones.
-						compact ? (state.kind === "progress" ? "max-[389px]:hidden" : "max-[429px]:hidden") : null,
-					)}
-				>
-					{` / ${meter.threshold}`}
-				</span>
+				{state.full ? null : (
+					<span
+						className={cn(
+							"font-normal",
+							state.kind === "ready" ? null : "text-muted-foreground",
+							// Ready and paused badges carry an icon too, so they need the room on slightly wider phones.
+							compact ? (state.kind === "progress" ? "max-[389px]:hidden" : "max-[429px]:hidden") : null,
+						)}
+					>
+						{` / ${meter.threshold}`}
+					</span>
+				)}
 			</span>
 			{gain > 0 ? (
 				<span
