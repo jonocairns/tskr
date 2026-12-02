@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.0](https://github.com/jonocairns/tskr/compare/1.11.0...1.12.0) (2026-12-02)
+
+
+### Features
+
+* **rewards:** celebrate claims with confetti and offer Undo ([#227](https://github.com/jonocairns/tskr/issues/227)) ([6406812](https://github.com/jonocairns/tskr/commit/64068125a945f80bdb884b9ee1b0e115ff118b8e))
+
 ## [1.11.0](https://github.com/jonocairns/tskr/compare/1.10.0...1.11.0) (2026-11-21)
 
 
