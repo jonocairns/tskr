@@ -14,6 +14,9 @@ const loadConfetti = () => {
 	return loader;
 };
 
+// canvas-confetti reads this once when it loads, so check it fresh before every burst.
+const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 export const preloadConfetti = () => {
 	loadConfetti().catch(() => {});
 };
@@ -23,7 +26,7 @@ export const celebrate = async (origin: DOMRect | null) => {
 	const started = generation;
 	try {
 		const confetti = await loadConfetti();
-		if (started !== generation) return;
+		if (started !== generation || prefersReducedMotion()) return;
 		const shared = { disableForReducedMotion: true, ticks: 220 };
 		confetti({
 			...shared,
@@ -39,6 +42,7 @@ export const celebrate = async (origin: DOMRect | null) => {
 		});
 		clearTimeout(sideBurst);
 		sideBurst = setTimeout(() => {
+			if (prefersReducedMotion()) return;
 			confetti({ ...shared, particleCount: 45, angle: 60, spread: 55, origin: { x: 0, y: 0.8 } });
 			confetti({ ...shared, particleCount: 45, angle: 120, spread: 55, origin: { x: 1, y: 0.8 } });
 		}, 200);
