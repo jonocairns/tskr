@@ -1,6 +1,9 @@
 import type confettiFn from "canvas-confetti";
 
 let loader: Promise<typeof confettiFn> | null = null;
+let sideBurst: ReturnType<typeof setTimeout> | undefined;
+// Bumped by clearConfetti so a celebration still waiting on the module never starts.
+let generation = 0;
 
 // Loaded on demand so the dashboard bundle only pays for it once someone can claim.
 const loadConfetti = () => {
@@ -17,8 +20,10 @@ export const preloadConfetti = () => {
 
 // Bursts from the pressed control, then from both lower corners. Purely decorative, so failures are ignored.
 export const celebrate = async (origin: DOMRect | null) => {
+	const started = generation;
 	try {
 		const confetti = await loadConfetti();
+		if (started !== generation) return;
 		const shared = { disableForReducedMotion: true, ticks: 220 };
 		confetti({
 			...shared,
@@ -32,9 +37,17 @@ export const celebrate = async (origin: DOMRect | null) => {
 					}
 				: { x: 0.5, y: 0.6 },
 		});
-		setTimeout(() => {
+		clearTimeout(sideBurst);
+		sideBurst = setTimeout(() => {
 			confetti({ ...shared, particleCount: 45, angle: 60, spread: 55, origin: { x: 0, y: 0.8 } });
 			confetti({ ...shared, particleCount: 45, angle: 120, spread: 55, origin: { x: 1, y: 0.8 } });
 		}, 200);
 	} catch {}
+};
+
+// Stops any celebration in flight, e.g. when the claim it celebrated is undone.
+export const clearConfetti = () => {
+	generation += 1;
+	clearTimeout(sideBurst);
+	loader?.then((confetti) => confetti.reset()).catch(() => {});
 };

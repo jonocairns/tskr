@@ -11,7 +11,7 @@ import { Progress } from "@/components/ui/Progress";
 import { ToastAction } from "@/components/ui/Toast";
 import { useRelativeWhen } from "@/hooks/useRelativeWhen";
 import { useToast } from "@/hooks/useToast";
-import { celebrate, preloadConfetti } from "@/lib/confetti";
+import { celebrate, clearConfetti, preloadConfetti } from "@/lib/confetti";
 import { type DateFormat, formatDate, type TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import {
@@ -136,6 +136,7 @@ export const PointsSummary = ({
 						onClick={() => {
 							if (undoRequested) return;
 							undoRequested = true;
+							clearConfetti();
 							undoClaimMutation.mutate({ id: entry.id, action: "revert" });
 						}}
 					>
