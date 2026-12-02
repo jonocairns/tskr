@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.1](https://github.com/jonocairns/tskr/compare/1.12.0...1.12.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **rewards:** show the balance when the claim allowance limits rewards ([#230](https://github.com/jonocairns/tskr/issues/230)) ([0bb39e5](https://github.com/jonocairns/tskr/commit/0bb39e50984b0c5452d75c343a0c65d89861604b))
+
 ## [1.12.0](https://github.com/jonocairns/tskr/compare/1.11.0...1.12.0) (2026-12-02)
 
 
