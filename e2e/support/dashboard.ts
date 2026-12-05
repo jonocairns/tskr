@@ -46,6 +46,6 @@ export const expectBalance = async (page: Page, points: number) => {
 	await expect(balance(page).getByText(`${points} pts`, { exact: true })).toBeVisible();
 };
 
-// Quick log tiles are role="button" named "Log <label>, <points> points".
+// Quick log tiles are buttons named "Log <label>, <points> points".
 export const taskTile = (page: Page, label: string) =>
 	page.getByRole("button", { name: new RegExp(`^Log ${label}, \\d+ points?$`) });

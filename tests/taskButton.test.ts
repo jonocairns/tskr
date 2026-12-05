@@ -49,7 +49,7 @@ const renderButton = async (props: Partial<Parameters<typeof TaskButton>[0]> = {
 
 test("the card shows +N points with no level badge or duration line", async () => {
 	const { container, unmount } = await renderButton();
-	const card = container.querySelector('[role="button"]');
+	const card = container.querySelector("button");
 
 	expect(card?.textContent).toBe(`Bins+${bucket.points}`);
 	expect(container.textContent).not.toContain(bucket.label);
@@ -62,18 +62,35 @@ test("the accessible name uses the plural for more than one point", async () => 
 	const routine = DURATION_BUCKETS.find((entry) => entry.key === "ROUTINE");
 	const { container, unmount } = await renderButton({ bucket: "ROUTINE" });
 
-	expect(container.querySelector('[role="button"]')?.getAttribute("aria-label")).toBe(
-		`Log Bins, ${routine?.points} points`,
-	);
+	expect(container.querySelector("button")?.getAttribute("aria-label")).toBe(`Log Bins, ${routine?.points} points`);
 	await unmount();
 });
 
 test("edit mode replaces the points with edit and delete buttons", async () => {
 	const { container, unmount } = await renderButton({ isEditMode: true, canDelete: true });
 
-	expect(container.querySelector('[role="button"]')).toBeNull();
+	expect(container.querySelector('[aria-label^="Log "]')).toBeNull();
 	expect(container.textContent).not.toContain(`+${bucket.points}`);
 	expect(container.querySelector('[aria-label="Edit task"]')).not.toBeNull();
 	expect(container.querySelector('[aria-label="Delete task"]')).not.toBeNull();
 	await unmount();
+});
+
+test("the tile is a real button that logs on click and stays inert while disabled", async () => {
+	const onClick = jest.fn();
+	const { container, unmount } = await renderButton({ onClick });
+	const card = container.querySelector("button");
+
+	expect(card?.getAttribute("type")).toBe("button");
+	await act(async () => card?.click());
+	expect(onClick).toHaveBeenCalledWith("preset-1");
+	await unmount();
+
+	const disabledClick = jest.fn();
+	const disabled = await renderButton({ onClick: disabledClick, disabled: true });
+	const disabledCard = disabled.container.querySelector("button");
+	expect(disabledCard?.disabled).toBe(true);
+	await act(async () => disabledCard?.click());
+	expect(disabledClick).not.toHaveBeenCalled();
+	await disabled.unmount();
 });
