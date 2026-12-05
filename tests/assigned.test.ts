@@ -40,58 +40,56 @@ test("falls back to QUICK for invalid buckets and returns ISO timestamps", () =>
 		bucket: "QUICK",
 		points: getBucketPoints("QUICK"),
 		assignedAt: task.assignedAt.toISOString(),
-		completedLastCycle: false,
-		lastCompletedAt: null,
-		nextResetAt: "2024-01-15T00:00:00.000Z",
+		iconKey: null,
+		dueOn: "2024-01-14T00:00:00.000Z",
+		nextResetAt: null,
 	});
 });
 
-test("acknowledges the previous cycle immediately after a late completion and reset", () => {
+test("normalises legacy icon keys", () => {
+	const task = makeTask({ preset: { id: "preset-3", label: "Bins", bucket: "QUICK", iconKey: "trash2" } });
+	expect(buildEntries(task)[0]?.iconKey).toBe("Trash2");
+});
+
+test("a completion just before the reset does not count towards the new cycle", () => {
 	const completedAt = new Date("2024-01-07T23:30:00.000Z");
 	const task = makeTask({ logs: [makeLog(completedAt)] });
 	expect(buildEntries(task, completedAt)).toEqual([]);
-	expect(buildEntries(task)).toMatchObject([
-		{ progress: 0, completedLastCycle: true, lastCompletedAt: completedAt.toISOString() },
-	]);
+	expect(buildEntries(task)).toMatchObject([{ progress: 0, state: "available" }]);
 });
 
-test("does not tag partial progress or a completion from an older cycle as completed last cycle", () => {
-	const logs = [makeLog(new Date("2024-01-07T23:30:00.000Z"))];
-	expect(buildEntries(makeTask({ logs, cadenceTarget: 2 }))[0]?.completedLastCycle).toBe(false);
-	expect(buildEntries(makeTask({ logs }), new Date("2024-01-15T00:00:00.000Z"))[0]).toMatchObject({
-		completedLastCycle: false,
-		lastCompletedAt: logs[0].createdAt.toISOString(),
-	});
-});
-
-test("keeps previous-cycle acknowledgement while showing current-cycle progress", () => {
+test("shows current-cycle progress after earlier cycles", () => {
 	const logs = [
 		makeLog(new Date("2024-01-07T12:00:00.000Z")),
 		makeLog(new Date("2024-01-07T23:30:00.000Z")),
 		makeLog(NOW),
 	];
-	expect(buildEntries(makeTask({ logs, cadenceTarget: 2 }))[0]).toMatchObject({
-		progress: 1,
-		completedLastCycle: true,
-		lastCompletedAt: NOW.toISOString(),
+	expect(buildEntries(makeTask({ logs, cadenceTarget: 2 }))[0]).toMatchObject({ progress: 1 });
+});
+
+test("is due on the last household day of the cycle, across a DST change", () => {
+	const timeZone = "Pacific/Auckland";
+	const saturday = new Date("2024-09-28T00:00:00.000Z"); // Saturday 12:00 NZST
+	const sunday = new Date("2024-09-29T00:00:00.000Z"); // Sunday 13:00 NZDT, after clocks go forward
+	const sundayMidnight = "2024-09-28T12:00:00.000Z"; // Sunday 00:00 NZST
+	expect(buildEntries(makeTask(), saturday, timeZone)[0]).toMatchObject({ dueOn: sundayMidnight });
+	expect(buildEntries(makeTask(), sunday, timeZone)[0]).toMatchObject({ dueOn: sundayMidnight });
+});
+
+test("daily tasks have no due day and sub-day cycles keep their reset time", () => {
+	expect(buildEntries(makeTask({ cadenceIntervalMinutes: 1440 }))[0]).toMatchObject({
+		dueOn: null,
+		nextResetAt: null,
+	});
+	expect(buildEntries(makeTask({ cadenceIntervalMinutes: 720 }))[0]).toMatchObject({
+		dueOn: null,
+		nextResetAt: "2024-01-08T12:00:00.000Z",
 	});
 });
 
-test("uses household-local previous days across a 23-hour DST day", () => {
-	const completedAt = new Date("2024-09-29T10:30:00.000Z"); // Sunday 23:30 NZDT
-	const now = new Date("2024-09-29T11:00:00.000Z"); // Monday 00:00 NZDT
-	const task = makeTask({ cadenceIntervalMinutes: 1440, logs: [makeLog(completedAt)] });
-	expect(buildEntries(task, now, "Pacific/Auckland")[0]).toMatchObject({
-		progress: 0,
-		completedLastCycle: true,
-		nextResetAt: "2024-09-30T11:00:00.000Z",
-	});
-});
-
-test("one-offs have no previous cycle or reset date", () => {
+test("one-offs have no due day or reset date", () => {
 	expect(buildEntries(makeTask({ isRecurring: false }))[0]).toMatchObject({
-		completedLastCycle: false,
-		lastCompletedAt: null,
+		dueOn: null,
 		nextResetAt: null,
 	});
 	expect(buildEntries(makeTask({ isRecurring: false, logs: [makeLog(NOW)] }))).toEqual([]);
@@ -125,8 +123,16 @@ test.each([true, false])("retains full periods/lifetimes with pending completion
 	expect(entry).toMatchObject({
 		state: "awaitingApproval",
 		progress: 4,
-		pendingCompleters: ["Sam", "person@example.com"],
+		pendingCompleters: [
+			{ name: "Sam", isViewer: false },
+			{ name: "person@example.com", isViewer: false },
+		],
 	});
+});
+
+test("marks the viewer's own pending completion", () => {
+	const [entry] = buildEntries(makeTask({ logs: [makeLog(NOW, "PENDING")] }));
+	expect(entry?.pendingCompleters).toEqual([{ name: "Alex", isViewer: true }]);
 });
 
 test("keeps partial pending progress available and omits fully approved periods and one-offs", () => {
@@ -144,7 +150,6 @@ test("only current-period pending completions produce an awaiting-approval row",
 	expect(buildEntries(makeTask({ logs: [previousPending] }))[0]).toMatchObject({
 		state: "available",
 		pendingCompleters: [],
-		completedLastCycle: true,
 	});
 	expect(buildEntries(makeTask({ logs: [previousPending, makeLog(NOW)] }))).toEqual([]);
 });
@@ -173,7 +178,7 @@ test("includes a new recurring task in a partial calendar period with its preset
 		bucket: "ROUTINE",
 		points: getBucketPoints("ROUTINE"),
 		state: "available",
-		nextResetAt: NOW.toISOString(),
+		dueOn: "2024-01-07T00:00:00.000Z",
 	});
 });
 
@@ -185,7 +190,7 @@ test("uses only the current calendar period, including a week crossing a month b
 	expect(buildEntries(task, now)[0]).toMatchObject({
 		progress: 1,
 		state: "available",
-		nextResetAt: "2024-05-06T00:00:00.000Z",
+		dueOn: "2024-05-05T00:00:00.000Z",
 	});
 	expect(buildEntries({ ...task, cadenceTarget: 1 }, now)).toEqual([]);
 });

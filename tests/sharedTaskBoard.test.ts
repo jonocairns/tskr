@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 
+jest.mock("@/components/task-actions/presetIcons", () => ({ PresetIconGlyph: () => null }));
 jest.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mockRefresh }) }));
 jest.mock("@/hooks/useToast", () => ({ useToast: () => ({ toast: mockToast }) }));
 jest.mock("@/lib/i18nClient", () => ({
@@ -13,6 +14,12 @@ jest.mock("@/components/task-actions/Context", () => ({
 }));
 jest.mock("@/lib/trpc/react", () => ({
 	trpc: {
+		useUtils: () => ({ logs: { invalidate: mockInvalidateLogs } }),
+		logs: {
+			updateStatus: {
+				useMutation: () => ({ mutate: mockRevert, isPending: false }),
+			},
+		},
 		assignedTasks: {
 			complete: {
 				useMutation: (options: typeof mockCompletionOptions) => {
@@ -44,7 +51,12 @@ const mockToast = jest.fn();
 const mockUsageQuery = jest.fn();
 const mockDelete = jest.fn();
 let mockRole = "APPROVER";
-let mockCompletionOptions: { onError: (error: { message: string; data: { code: string } }) => void };
+const mockRevert = jest.fn();
+const mockInvalidateLogs = jest.fn();
+let mockCompletionOptions: {
+	onSuccess: (result: { entry: { id: string; status: string } }) => void;
+	onError: (error: { message: string; data: { code: string } }) => void;
+};
 let mockUsage = {
 	data: {
 		tasks: [
@@ -70,6 +82,7 @@ const entry = (group: AssignedTaskEntry["group"], overrides: Partial<AssignedTas
 	state: "available" as const,
 	pendingCompleters: [],
 	presetId: "preset",
+	iconKey: null,
 	bucket: "QUICK" as const,
 	points: 3,
 	assignedAt: "2024-01-01T00:00:00.000Z",
@@ -77,8 +90,7 @@ const entry = (group: AssignedTaskEntry["group"], overrides: Partial<AssignedTas
 	cadenceIntervalMinutes: 10080,
 	isRecurring: true,
 	progress: 0,
-	completedLastCycle: false,
-	lastCompletedAt: null,
+	dueOn: null,
 	nextResetAt: null,
 	...overrides,
 });
@@ -162,9 +174,19 @@ test("own and Open tasks complete in one tap; someone else's task requires confi
 	expect(mockComplete).toHaveBeenLastCalledWith({ householdId: "home", id: "others" });
 });
 
-test("pending rows name the completer, have no complete button, and stale completions show the server message and refresh", async () => {
-	await renderBoard([entry("open", { state: "awaitingApproval", pendingCompleters: ["Alex"], progress: 1 })]);
-	expect(container.textContent).toContain("Awaiting approval, done by Alex");
+test("pending rows name the completers, have no complete button, and stale completions show the server message and refresh", async () => {
+	await renderBoard([
+		entry("open", {
+			state: "awaitingApproval",
+			pendingCompleters: [
+				{ name: "Alex", isViewer: false },
+				{ name: "Morgan", isViewer: true },
+			],
+			progress: 1,
+		}),
+	]);
+	expect(container.textContent).toContain("Awaiting approval");
+	expect(container.textContent).toContain("Done by Alex, you");
 	expect(container.querySelector('button[aria-label="Complete open"]')).toBeNull();
 	await act(async () =>
 		mockCompletionOptions.onError({
@@ -176,6 +198,73 @@ test("pending rows name the completer, have no complete button, and stale comple
 		expect.objectContaining({ description: "Task already completed for this cadence" }),
 	);
 	expect(mockRefresh).toHaveBeenCalledTimes(1);
+});
+
+test("rows show only the facts that apply: assignee for others, cadence, dots above one, and the due day", async () => {
+	const today = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+	const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
+	await renderBoard([
+		entry("mine", { label: "Bins", dueOn: today.toISOString() }),
+		entry("open", { label: "Plants", cadenceTarget: 3, progress: 1, dueOn: tomorrow.toISOString() }),
+		entry("others", { label: "Garage", isRecurring: false, cadenceTarget: 10, progress: 4 }),
+	]);
+	const rows = Array.from(container.querySelectorAll("li"));
+	expect(rows.map((row) => row.textContent)).toEqual([
+		"BinsWeeklyDue today+33 points",
+		"PlantsWeeklyDue tomorrow+33 points",
+		expect.stringMatching(/^GarageSamOne-off4\/10\+33 points/),
+	]);
+	expect(rows[0]?.querySelector(".text-amber-700")?.textContent).toBe("Due today");
+	expect(rows[1]?.querySelector(".text-amber-700")).toBeNull();
+	expect(rows[0]?.querySelector('[role="img"]')).toBeNull();
+	expect(rows[1]?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("1 of 3 done");
+	expect(rows[1]?.querySelectorAll('[role="img"] > span')).toHaveLength(3);
+	expect(rows[2]?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("4 of 10 done");
+	expect(container.querySelector("h3")?.textContent).toBe("Yours1");
+});
+
+test("the due day turns amber early when more completions remain than days left", async () => {
+	const today = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+	const inDays = (days: number) => new Date(today.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
+	await renderBoard([
+		// Two days left (today and tomorrow) with three to go.
+		entry("mine", { id: "behind", label: "Behind", cadenceTarget: 3, progress: 0, dueOn: inDays(1) }),
+		// Three days left with three to go: one a day still keeps up.
+		entry("mine", { id: "on-pace", label: "On pace", cadenceTarget: 3, progress: 0, dueOn: inDays(2) }),
+	]);
+	const rows = Array.from(container.querySelectorAll("li"));
+	expect(rows[0]?.querySelector(".text-amber-700")?.textContent).toBe("Due tomorrow");
+	expect(rows[1]?.querySelector(".text-amber-700")).toBeNull();
+});
+
+test("completion toasts offer Undo, which reverts the new log once", async () => {
+	await renderBoard([entry("mine")]);
+	await act(async () => mockCompletionOptions.onSuccess({ entry: { id: "log-1", status: "APPROVED" } }));
+	const toastArgs = mockToast.mock.calls.at(-1)?.[0];
+	expect(toastArgs).toMatchObject({ title: "Task completed", variant: "success" });
+	toastArgs.action.props.onClick();
+	toastArgs.action.props.onClick();
+	expect(mockRevert.mock.calls).toEqual([[{ id: "log-1", action: "revert" }]]);
+	expect(mockInvalidateLogs).toHaveBeenCalled();
+});
+
+test("cards describe themselves with their facts, and pending cards are not buttons", async () => {
+	await renderBoard([
+		entry("mine", { label: "Bins" }),
+		entry("open", {
+			label: "Laundry",
+			state: "awaitingApproval",
+			pendingCompleters: [{ name: "Alex", isViewer: false }],
+		}),
+	]);
+	const card = button("Complete Bins");
+	const description = (card.getAttribute("aria-describedby") ?? "")
+		.split(" ")
+		.map((id) => document.getElementById(id)?.textContent)
+		.join(", ");
+	expect(description).toBe("Weekly, 3 points");
+	expect(container.querySelectorAll("li button")).toHaveLength(1);
+	expect(container.querySelectorAll("li")[1]?.textContent).toContain("Done by Alex");
 });
 
 test("long others sections start collapsed and done links also work on an empty board", async () => {
@@ -269,4 +358,27 @@ test("selected member heading keeps completion confirmation relative to the view
 	expect(mockComplete).not.toHaveBeenCalled();
 	expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("assigned to Sam");
 	await click("Cancel");
+});
+
+test("the due text and its amber read one clock, even across midnight", async () => {
+	const RealDate = Date;
+	// Every bare clock read flips between the last millisecond of Saturday and the first of Sunday.
+	const reads = [RealDate.parse("2026-12-05T23:59:59.999Z"), RealDate.parse("2026-12-06T00:00:00.000Z")];
+	let calls = 0;
+	class FlippingDate extends RealDate {
+		constructor(...args: [] | [string | number | Date]) {
+			if (args.length === 0) super(reads[calls++ % 2]);
+			else super(args[0]);
+		}
+	}
+	globalThis.Date = FlippingDate as DateConstructor;
+	try {
+		await renderBoard([entry("mine", { label: "Bins", dueOn: "2026-12-06T00:00:00.000Z" })]);
+	} finally {
+		globalThis.Date = RealDate;
+	}
+	const row = container.querySelector("li");
+	const saysToday = row?.textContent?.includes("Due today") ?? false;
+	expect(saysToday || row?.textContent?.includes("Due tomorrow")).toBe(true);
+	expect(Boolean(row?.querySelector(".text-amber-700"))).toBe(saysToday);
 });

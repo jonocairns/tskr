@@ -5,7 +5,7 @@ import { AUTH_STATE } from "./support/env";
 
 test.use({ storageState: AUTH_STATE.member });
 
-test("completes an assigned task from the dashboard", async ({ page }) => {
+test("completes an assigned task from the dashboard and undoes it from the toast", async ({ page }) => {
 	const { householdId, userIds } = await createHousehold([
 		{ user: "approver", role: "APPROVER" },
 		{ user: "member", role: "DOER" },
@@ -24,6 +24,15 @@ test("completes an assigned task from the dashboard", async ({ page }) => {
 	await page.getByRole("button", { name: "Complete Feed the cat" }).click();
 
 	await expectBalance(page, 3);
+	await expect(page.getByRole("button", { name: "Complete Feed the cat" })).toHaveCount(0);
+
+	// The whole card completes on one tap, so its toast offers Undo like Quick log.
+	await page
+		.getByRole("region", { name: /Notifications/ })
+		.getByRole("button", { name: "Undo" })
+		.click();
+	await expectBalance(page, 0);
+	await expect(page.getByRole("button", { name: "Complete Feed the cat" })).toBeVisible();
 });
 
 test.describe("as an approver", () => {
