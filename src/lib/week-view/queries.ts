@@ -66,6 +66,7 @@ export const getWeekViewData = async ({
 			assignedTask: {
 				select: { assignedTo: { select: { id: true, name: true, email: true } } },
 			},
+			preset: { select: { iconKey: true } },
 			user: { select: { id: true, name: true, email: true } },
 		},
 		orderBy: { createdAt: "asc" },

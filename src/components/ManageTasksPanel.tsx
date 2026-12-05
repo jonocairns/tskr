@@ -45,11 +45,13 @@ export const ManageTasksPanel = ({ householdId, members, presets, tasks, current
 				presets={presets}
 				existingTasks={tasks}
 				currentUserId={currentUserId}
+				startCollapsed={tasks.length > 0}
 				onTaskAdded={setHighlightTaskId}
 				onViewTask={handleViewTask}
 			/>
 			<AssignedTasksManager
 				householdId={householdId}
+				currentUserId={currentUserId}
 				initialTasks={tasks}
 				members={members}
 				highlightTaskId={highlightTaskId}

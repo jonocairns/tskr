@@ -2,8 +2,16 @@
 
 import { CheckIcon, ClockIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useState } from "react";
-import { PresetIconGlyph } from "@/components/task-actions/presetIcons";
+import { useState } from "react";
+import {
+	ProgressDots,
+	raisedCardClassName,
+	type TaskFact,
+	TaskFacts,
+	TaskIconTile,
+	TaskPoints,
+	tappableCardClassName,
+} from "@/components/TaskCardParts";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -48,9 +56,6 @@ export type AssignedTaskEntry = {
 	// Only sub-day legacy cycles show their reset time instead of a due day.
 	nextResetAt: string | null;
 };
-
-// Dots stay readable up to a week's worth of completions; larger targets use a count.
-const MAX_PROGRESS_DOTS = 7;
 
 type Props = {
 	householdId: string;
@@ -145,7 +150,7 @@ export const AssignedTaskTable = ({
 	const isPending = completeMutation.isPending;
 
 	const getFacts = (entry: AssignedTaskEntry, now: Date) => {
-		const facts: Array<{ key: string; content: ReactNode; className?: string }> = [];
+		const facts: TaskFact[] = [];
 		if (entry.state === "awaitingApproval") {
 			facts.push({
 				key: "awaiting",
@@ -207,9 +212,7 @@ export const AssignedTaskTable = ({
 	// Spans only: the available card is a button, which allows phrasing content alone.
 	const renderContent = (entry: AssignedTaskEntry, factsId: string, pointsId: string) => (
 		<>
-			<span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-				<PresetIconGlyph iconKey={entry.iconKey} className="h-5 w-5 text-foreground" />
-			</span>
+			<TaskIconTile iconKey={entry.iconKey} />
 			<span className="block min-w-0 flex-1">
 				<span
 					className={cn(
@@ -219,35 +222,11 @@ export const AssignedTaskTable = ({
 				>
 					{entry.label}
 				</span>
-				{/* Each fact carries a leading separator; the negative margin clips the one that starts a line. */}
-				<span className="mt-0.5 block overflow-hidden text-xs font-normal text-muted-foreground">
-					<span id={factsId} className="-ml-3 flex flex-wrap items-center gap-y-0.5">
-						{getFacts(entry, now).map((fact) => (
-							<span
-								key={fact.key}
-								className={cn(
-									// Names and "Done by" may be long, so facts wrap (even within an email) unless marked nowrap.
-									"relative inline-flex min-w-0 items-center pl-3 wrap-anywhere before:absolute before:left-1 before:content-['·'_/_'']",
-									fact.className,
-								)}
-							>
-								{fact.content}
-							</span>
-						))}
-					</span>
-				</span>
+				<TaskFacts id={factsId} facts={getFacts(entry, now)} />
 			</span>
-			<span className="shrink-0 text-sm font-semibold tabular-nums">
-				<span aria-hidden="true">{t("+{{points}}", { points: entry.points })}</span>
-				<span id={pointsId} className="sr-only">
-					{t("{{count}} points", { count: entry.points })}
-				</span>
-			</span>
+			<TaskPoints points={entry.points} id={pointsId} />
 		</>
 	);
-
-	const cardClassName =
-		"flex w-full items-center gap-3 rounded-xl border border-raised-border bg-raised px-3 py-2.5 text-left shadow-sm";
 
 	const renderEntries = (groupEntries: AssignedTaskEntry[]) => (
 		<ul className="space-y-2">
@@ -265,10 +244,7 @@ export const AssignedTaskTable = ({
 								aria-label={t("Complete {{task}}", { task: entry.label })}
 								aria-describedby={`${factsId} ${pointsId}`}
 								onClick={() => handleTap(entry)}
-								className={cn(
-									cardClassName,
-									"group cursor-pointer transition hover:-translate-y-0.5 hover:border-primary/60 hover:bg-accent/30 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0",
-								)}
+								className={cn(raisedCardClassName, tappableCardClassName)}
 							>
 								{renderContent(entry, factsId, pointsId)}
 								<span
@@ -279,7 +255,7 @@ export const AssignedTaskTable = ({
 								</span>
 							</button>
 						) : (
-							<div className={cardClassName}>
+							<div className={raisedCardClassName}>
 								{renderContent(entry, factsId, pointsId)}
 								<span
 									aria-hidden="true"
@@ -355,30 +331,5 @@ export const AssignedTaskTable = ({
 				</AlertDialogContent>
 			</AlertDialog>
 		</div>
-	);
-};
-
-const ProgressDots = ({ progress, target }: { progress: number; target: number }) => {
-	const { t } = useTranslation();
-	const label = t("{{progress}} of {{target}} done", { progress, target });
-	if (target > MAX_PROGRESS_DOTS) {
-		return (
-			<span className="tabular-nums" aria-label={label} role="img">
-				{progress}/{target}
-			</span>
-		);
-	}
-	return (
-		<span className="inline-flex items-center gap-0.5" aria-label={label} role="img">
-			{Array.from({ length: target }, (_, index) => index).map((index) => (
-				<span
-					key={index}
-					className={cn(
-						"h-2 w-2 rounded-full",
-						index < progress ? "bg-foreground/75" : "border border-muted-foreground",
-					)}
-				/>
-			))}
-		</span>
 	);
 };

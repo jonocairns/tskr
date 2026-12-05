@@ -1,9 +1,18 @@
 "use client";
 
-import { CheckIcon, Loader2Icon, Trash2Icon } from "lucide-react";
+import { CheckIcon, Loader2Icon, PencilIcon, Trash2Icon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import {
+	ProgressDots,
+	raisedCardClassName,
+	type TaskFact,
+	TaskFacts,
+	TaskIconTile,
+	TaskPoints,
+	tappableCardClassName,
+} from "@/components/TaskCardParts";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -17,33 +26,34 @@ import {
 } from "@/components/ui/AlertDialog";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/Select";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useToast } from "@/hooks/useToast";
 import {
 	CADENCE_NONE_VALUE,
 	CADENCE_OPTIONS,
 	DEFAULT_CADENCE_INTERVAL_MINUTES,
 	DEFAULT_CADENCE_TARGET,
+	formatCadenceInterval,
 	formatCadenceOption,
 	formatCadenceTargetLabel,
 } from "@/lib/assignedTasksCadence";
 import { useTranslation } from "@/lib/i18nClient";
+import type { PresetIconKey } from "@/lib/presetIcons";
 import { trpc } from "@/lib/trpc/react";
 import { cn } from "@/lib/utils";
 
 const UNASSIGNED_VALUE = "unassigned";
-
-const ASSIGNEE_ALL_VALUE = "all";
-const SAVED_CONFIRMATION_MS = 1500;
-const FOCUS_HEADING = "__heading__";
+const OPEN_GROUP = "__open__";
 
 type AssignedTaskRow = {
 	id: string;
 	presetId: string;
 	presetLabel: string;
+	iconKey: PresetIconKey | null;
+	points: number;
 	assigneeId: string | null;
 	assigneeName: string | null;
 	assigneeEmail: string | null;
@@ -52,246 +62,103 @@ type AssignedTaskRow = {
 	isRecurring: boolean;
 	assignedAt: string;
 	progress: { completed: number; target: number; isRecurring: boolean };
+	cycleState: "open" | "done" | "awaitingApproval";
 };
 
-type DraftFields = Pick<
-	AssignedTaskRow,
-	"assigneeId" | "assigneeName" | "assigneeEmail" | "isRecurring" | "cadenceIntervalMinutes" | "cadenceTarget"
->;
+type Draft = Pick<AssignedTaskRow, "assigneeId" | "isRecurring" | "cadenceIntervalMinutes" | "cadenceTarget">;
 
-const hasDraftChanges = (draft: AssignedTaskRow, saved: AssignedTaskRow) =>
-	draft.assigneeId !== saved.assigneeId ||
-	draft.isRecurring !== saved.isRecurring ||
-	(draft.isRecurring &&
-		(draft.cadenceIntervalMinutes !== saved.cadenceIntervalMinutes || draft.cadenceTarget !== saved.cadenceTarget));
-
-const pickDraftFields = (task: AssignedTaskRow): DraftFields => ({
+const pickDraft = (task: AssignedTaskRow): Draft => ({
 	assigneeId: task.assigneeId,
-	assigneeName: task.assigneeName,
-	assigneeEmail: task.assigneeEmail,
 	isRecurring: task.isRecurring,
 	cadenceIntervalMinutes: task.cadenceIntervalMinutes,
 	cadenceTarget: task.cadenceTarget,
 });
 
-// Desktop and mobile layouts both render; only one is displayed at a time.
-const findVisible = (selector: string) =>
-	Array.from(document.querySelectorAll<HTMLElement>(selector)).find((element) => element.offsetParent !== null);
+const isScheduleChanged = (draft: Draft, saved: AssignedTaskRow) =>
+	draft.isRecurring !== saved.isRecurring ||
+	(draft.isRecurring &&
+		(draft.cadenceIntervalMinutes !== saved.cadenceIntervalMinutes || draft.cadenceTarget !== saved.cadenceTarget));
 
-const focusTaskRow = (taskId: string) =>
-	findVisible(`[data-task-id="${taskId}"]`)
-		?.querySelector<HTMLElement>("button[role=combobox]")
-		?.focus({ preventScroll: true });
+const isDraftChanged = (draft: Draft, saved: AssignedTaskRow) =>
+	draft.assigneeId !== saved.assigneeId || isScheduleChanged(draft, saved);
 
-// A row is in use when the target (focus by default, or where a click landed) is inside the row or inside a
-// popup (select list, dialog) opened by one of the row's own controls, which Radix portals elsewhere but links
-// through aria-controls.
-const isRowInUse = (taskId: string, target: EventTarget | null = document.activeElement) => {
-	const row = findVisible(`[data-task-id="${taskId}"]`);
-	if (!row || !(target instanceof Node) || target === document.body) {
-		return false;
-	}
-	if (row.contains(target)) {
-		return true;
-	}
-	return Array.from(row.querySelectorAll<HTMLElement>("[aria-controls]")).some((trigger) => {
-		const controlled = trigger.getAttribute("aria-controls");
-		return controlled ? document.getElementById(controlled)?.contains(target) : false;
-	});
-};
+const focusCard = (taskId: string) =>
+	document.querySelector<HTMLElement>(`[data-task-id="${taskId}"]`)?.focus({ preventScroll: true });
 
 const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 type Props = {
 	householdId: string;
+	currentUserId: string;
 	initialTasks: AssignedTaskRow[];
 	members: Array<{ id: string; name: string | null; email: string | null }>;
 	highlightTaskId?: string | null;
 	revealRequest?: { id: string; count: number } | null;
 };
 
-export const AssignedTasksManager = ({ householdId, initialTasks, members, highlightTaskId, revealRequest }: Props) => {
+export const AssignedTasksManager = ({
+	householdId,
+	currentUserId,
+	initialTasks,
+	members,
+	highlightTaskId,
+	revealRequest,
+}: Props) => {
 	const router = useRouter();
 	const { toast } = useToast();
 	const { t } = useTranslation();
 	const [tasks, setTasks] = useState(initialTasks);
-	// The last saved values, so Save only enables for rows with unsaved changes.
-	const [savedTasks, setSavedTasks] = useState(initialTasks);
-	const [assigneeFilter, setAssigneeFilter] = useState(ASSIGNEE_ALL_VALUE);
-	const [savedConfirmation, setSavedConfirmation] = useState<{ id: string; count: number } | null>(null);
-	// Screen readers don't reliably announce a focused button's label change, so outcomes are also announced here.
-	// Keyed by count so an identical message (e.g. saving the same row twice) is re-announced.
-	const [announcement, setAnnouncement] = useState({ text: "", count: 0 });
-	const showAllRef = useRef<HTMLButtonElement>(null);
+	// The sheet edits one task at a time; its draft lives here, so server refreshes never reset it.
+	const [editing, setEditing] = useState<{ id: string; draft: Draft } | null>(null);
+	const [discardOpen, setDiscardOpen] = useState(false);
+	// Where focus goes once the sheet closes: the edited card (which may have moved group), a neighbour after a
+	// removal, or the heading when nothing is left.
+	const focusAfterCloseRef = useRef<string | null>(null);
 	const headingRef = useRef<HTMLDivElement>(null);
-	// After a removal, focus goes to a neighbouring row (or the heading), since the dialog and its trigger unmount.
-	const [focusAfterRemove, setFocusAfterRemove] = useState<{ removedId: string; targetId: string } | null>(null);
-	const savedTasksRef = useRef(savedTasks);
+	// A saved card flashes like a newly added one, since saving can move it to another group.
+	const [savedFlashId, setSavedFlashId] = useState<string | null>(null);
 
 	useEffect(() => {
-		savedTasksRef.current = savedTasks;
-	}, [savedTasks]);
-
-	// Server refreshes (after adding, saving or removing) keep other rows' unsaved edits instead of discarding them.
-	useEffect(() => {
-		const previousSaved = new Map(savedTasksRef.current.map((task) => [task.id, task]));
-		setTasks((drafts) => {
-			const draftsById = new Map(drafts.map((task) => [task.id, task]));
-			return initialTasks.map((next) => {
-				const draft = draftsById.get(next.id);
-				const saved = previousSaved.get(next.id);
-				return draft && saved && hasDraftChanges(draft, saved) ? { ...next, ...pickDraftFields(draft) } : next;
-			});
-		});
-		setSavedTasks(initialTasks);
+		setTasks(initialTasks);
 	}, [initialTasks]);
 
-	const savedById = useMemo(() => new Map(savedTasks.map((task) => [task.id, task])), [savedTasks]);
-	const isCadenceDirty = (task: AssignedTaskRow) => {
-		const saved = savedById.get(task.id);
-		if (!saved) {
-			return false;
-		}
-		if (saved.isRecurring !== task.isRecurring) {
-			return true;
-		}
-		return (
-			task.isRecurring &&
-			(saved.cadenceIntervalMinutes !== task.cadenceIntervalMinutes || saved.cadenceTarget !== task.cadenceTarget)
-		);
-	};
-	const isDirty = (task: AssignedTaskRow) =>
-		isCadenceDirty(task) || savedById.get(task.id)?.assigneeId !== task.assigneeId;
-
-	// Options follow saved assignees, matching how rows are filtered, so unsaved edits don't change them.
-	const assigneeOptions = useMemo(() => {
-		const map = new Map<string, { id: string; label: string }>();
-		for (const task of savedTasks) {
-			if (!task.assigneeId) {
-				continue;
-			}
-			const label = task.assigneeName ?? task.assigneeEmail ?? t("Unknown");
-			map.set(task.assigneeId, { id: task.assigneeId, label });
-		}
-		// The selected assignee stays available after their last task is reassigned, so the filter doesn't
-		// silently jump to everyone; the empty state offers the way out instead.
-		const selected = members.find((member) => member.id === assigneeFilter);
-		if (selected && !map.has(selected.id)) {
-			map.set(selected.id, { id: selected.id, label: selected.name ?? selected.email ?? t("Unknown") });
-		}
-		return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label));
-	}, [assigneeFilter, members, savedTasks, t]);
-
 	useEffect(() => {
-		if (assigneeFilter === ASSIGNEE_ALL_VALUE || assigneeFilter === UNASSIGNED_VALUE) {
+		if (!savedFlashId) {
 			return;
 		}
-		if (!assigneeOptions.some((option) => option.id === assigneeFilter)) {
-			setAssigneeFilter(ASSIGNEE_ALL_VALUE);
-		}
-	}, [assigneeFilter, assigneeOptions]);
+		const timeout = setTimeout(() => setSavedFlashId(null), 3000);
+		return () => clearTimeout(timeout);
+	}, [savedFlashId]);
 
-	const sortedTasks = useMemo(
-		() => [...tasks].sort((a, b) => new Date(b.assignedAt).getTime() - new Date(a.assignedAt).getTime()),
-		[tasks],
-	);
-	// Filter on the saved assignee, so reassigning a row doesn't hide it before it is saved.
-	const matchesFilter = (task: AssignedTaskRow) =>
-		assigneeFilter === ASSIGNEE_ALL_VALUE ||
-		((savedById.get(task.id) ?? task).assigneeId ?? UNASSIGNED_VALUE) === assigneeFilter;
-	// A row saved out of the current filter stays until the user is done with it: no "Saved" confirmation is
-	// showing for it, focus isn't in it (popups and dialogs it opened count as inside), it has no new unsaved
-	// edits, and the last click wasn't on it. Several rows can be retained at once; they are released together
-	// in one sweep, so the table reflows once rather than under each click.
-	const [stickyRowIds, setStickyRowIds] = useState<ReadonlySet<string>>(() => new Set());
-	const filteredTasks = sortedTasks.filter((task) => matchesFilter(task) || stickyRowIds.has(task.id));
-	const latestRef = useRef({ tasks, isDirty, savedConfirmation, stickyRowIds });
-	useEffect(() => {
-		latestRef.current = { tasks, isDirty, savedConfirmation, stickyRowIds };
-	});
-	const sweepStickyRows = useCallback((pressTarget: EventTarget | null) => {
-		const { tasks: current, isDirty: dirty, savedConfirmation: confirming, stickyRowIds: sticky } = latestRef.current;
-		// An open dropdown or dialog would shift if rows above it left; its closing moves focus and sweeps again.
-		if (sticky.size === 0 || document.querySelector("[data-radix-popper-content-wrapper], [role=alertdialog]")) {
-			return;
-		}
-		const released = [...sticky].filter((taskId) => {
-			const row = current.find((task) => task.id === taskId);
-			// After a click, where it landed decides: focus may not have settled yet (touch moves it after pointerup).
-			const inUse = pressTarget ? isRowInUse(taskId, pressTarget) : isRowInUse(taskId);
-			return confirming?.id !== taskId && !(row && dirty(row)) && !inUse;
-		});
-		if (released.length > 0) {
-			setStickyRowIds((previous) => new Set([...previous].filter((taskId) => !released.includes(taskId))));
-		}
-	}, []);
-	// Sweeps run after a click completes and after focus moves. Removing rows mid-click would shift the rows
-	// below between pointerdown and pointerup, so nothing is released while a pointer is pressed; the click
-	// event follows pointerup in the same task, so a zero timeout lets it land first.
-	const pointerDownRef = useRef(false);
-	useEffect(() => {
-		let pressTarget: EventTarget | null = null;
-		const down = (event: PointerEvent) => {
-			pointerDownRef.current = true;
-			pressTarget = event.target;
-		};
-		const up = () => {
-			pointerDownRef.current = false;
-			const target = pressTarget;
-			setTimeout(() => sweepStickyRows(target), 0);
-		};
-		const focusMoved = () => {
-			if (!pointerDownRef.current) {
-				setTimeout(() => sweepStickyRows(null), 0);
-			}
-		};
-		// Focus dropping to the page fires no focusin, so a focusout with nowhere to go sweeps too.
-		const focusLost = (event: FocusEvent) => {
-			if (event.relatedTarget === null) {
-				focusMoved();
-			}
-		};
-		document.addEventListener("pointerdown", down, true);
-		document.addEventListener("pointerup", up, true);
-		document.addEventListener("pointercancel", up, true);
-		document.addEventListener("focusin", focusMoved);
-		document.addEventListener("focusout", focusLost);
-		return () => {
-			document.removeEventListener("pointerdown", down, true);
-			document.removeEventListener("pointerup", up, true);
-			document.removeEventListener("pointercancel", up, true);
-			document.removeEventListener("focusin", focusMoved);
-			document.removeEventListener("focusout", focusLost);
-		};
-	}, [sweepStickyRows]);
+	const memberLabel = (member: { name: string | null; email: string | null }) =>
+		member.name ?? member.email ?? t("Unknown");
 
-	// A just-added row hidden by the assignee filter would make the confirmation point at nothing. This runs
-	// once per added row, so a filter chosen afterwards still applies.
-	const autoRevealedIdRef = useRef<string | null>(null);
-	useEffect(() => {
-		if (
-			!highlightTaskId ||
-			highlightTaskId === autoRevealedIdRef.current ||
-			!tasks.some((task) => task.id === highlightTaskId)
-		) {
-			return;
+	// Yours, then Open, then everyone else by name. Only assignees with tasks get a group.
+	const groups = useMemo(() => {
+		const sorted = [...tasks].sort((a, b) => new Date(b.assignedAt).getTime() - new Date(a.assignedAt).getTime());
+		const byKey = new Map<string, { key: string; label: string; tasks: AssignedTaskRow[] }>();
+		for (const task of sorted) {
+			const key = task.assigneeId ?? OPEN_GROUP;
+			const label =
+				key === OPEN_GROUP
+					? t("Open")
+					: key === currentUserId
+						? t("Yours")
+						: (task.assigneeName ?? task.assigneeEmail ?? t("Unknown"));
+			const group = byKey.get(key) ?? { key, label, tasks: [] };
+			group.tasks.push(task);
+			byKey.set(key, group);
 		}
-		autoRevealedIdRef.current = highlightTaskId;
-		if (!filteredTasks.some((task) => task.id === highlightTaskId)) {
-			setAssigneeFilter(ASSIGNEE_ALL_VALUE);
-			setAnnouncement((previous) => ({
-				text: t("Showing all assignees so the new task is visible."),
-				count: previous.count + 1,
-			}));
-		}
-	}, [filteredTasks, highlightTaskId, t, tasks]);
+		const rank = (key: string) => (key === currentUserId ? 0 : key === OPEN_GROUP ? 1 : 2);
+		return [...byKey.values()].sort((a, b) => rank(a.key) - rank(b.key) || a.label.localeCompare(b.label));
+	}, [currentUserId, t, tasks]);
+	const orderedTasks = groups.flatMap((group) => group.tasks);
 
-	// "View" from the add form scrolls to the row and focuses it. The request waits for the row if the
+	// "View" from the add form scrolls to the card and focuses it. The request waits for the card if the
 	// refreshed list hasn't arrived yet.
 	const [pendingRevealId, setPendingRevealId] = useState<string | null>(null);
 	useEffect(() => {
 		if (revealRequest) {
-			setAssigneeFilter(ASSIGNEE_ALL_VALUE);
 			setPendingRevealId(revealRequest.id);
 		}
 	}, [revealRequest]);
@@ -300,93 +167,58 @@ export const AssignedTasksManager = ({ householdId, initialTasks, members, highl
 			return;
 		}
 		requestAnimationFrame(() => {
-			const row = findVisible(`[data-task-id="${pendingRevealId}"]`);
-			row?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
-			row?.querySelector<HTMLElement>("button[role=combobox]")?.focus({ preventScroll: true });
+			const card = document.querySelector<HTMLElement>(`[data-task-id="${pendingRevealId}"]`);
+			card?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+			card?.focus({ preventScroll: true });
 			setPendingRevealId(null);
 		});
 	}, [pendingRevealId, tasks]);
 
-	// "Saved" holds the button in place briefly, then hands focus to the row so keyboard users keep their place.
-	// Its end also sweeps retained rows, including any whose confirmation a later save replaced.
-	useEffect(() => {
-		if (!savedConfirmation) {
-			return;
+	const editingTask = editing ? tasks.find((task) => task.id === editing.id) : undefined;
+	const draft = editing?.draft;
+	const isDirty = Boolean(draft && editingTask && isDraftChanged(draft, editingTask));
+
+	const openEditor = (task: AssignedTaskRow) => {
+		focusAfterCloseRef.current = task.id;
+		setEditing({ id: task.id, draft: pickDraft(task) });
+	};
+	const closeEditor = () => {
+		setDiscardOpen(false);
+		setEditing(null);
+	};
+	// Escape, the scrim, the close button and Cancel all come here, so an edited draft is never lost silently.
+	const requestClose = () => {
+		if (isDirty) {
+			setDiscardOpen(true);
+		} else {
+			closeEditor();
 		}
-		const timeout = setTimeout(() => {
-			const { id } = savedConfirmation;
-			const active = document.activeElement;
-			latestRef.current = { ...latestRef.current, savedConfirmation: null };
-			setSavedConfirmation(null);
-			// Save reverts to hidden, so focus on it moves to the row's first control and the row stays.
-			if (active instanceof HTMLElement && active.dataset.saveFor === id) {
-				focusTaskRow(id);
-				return;
-			}
-			if (!pointerDownRef.current) {
-				sweepStickyRows(null);
-			}
-		}, SAVED_CONFIRMATION_MS);
-		return () => clearTimeout(timeout);
-	}, [savedConfirmation, sweepStickyRows]);
-
-	const updateTask = (
-		id: string,
-		updates: Partial<
-			Pick<
-				AssignedTaskRow,
-				"cadenceTarget" | "cadenceIntervalMinutes" | "isRecurring" | "assigneeId" | "assigneeName" | "assigneeEmail"
-			>
-		>,
-	) => {
-		setTasks((prev) => prev.map((task) => (task.id === id ? { ...task, ...updates } : task)));
 	};
-
-	const toggleRecurring = (taskId: string, value: boolean) => {
-		setTasks((prev) =>
-			prev.map((task) => {
-				if (task.id !== taskId) {
-					return task;
-				}
-				if (value) {
-					return {
-						...task,
-						isRecurring: true,
-					};
-				}
-				// The schedule fields stay in the draft so switching back restores them.
-				return { ...task, isRecurring: false };
-			}),
-		);
-	};
+	const updateDraft = (updates: Partial<Draft>) =>
+		setEditing((current) => current && { ...current, draft: { ...current.draft, ...updates } });
 
 	const updateMutation = trpc.assignedTasks.update.useMutation({
 		onSuccess: (result, variables) => {
 			const member = members.find((item) => item.id === result.assignedTask.assignedToId);
-			const updates = {
-				assigneeId: result.assignedTask.assignedToId,
-				assigneeName: member?.name ?? null,
-				assigneeEmail: member?.email ?? null,
-				cadenceTarget: result.assignedTask.cadenceTarget,
-				cadenceIntervalMinutes: result.assignedTask.cadenceIntervalMinutes,
-				isRecurring: result.assignedTask.isRecurring,
-			};
-			updateTask(variables.id, updates);
-			setSavedTasks((prev) => prev.map((task) => (task.id === variables.id ? { ...task, ...updates } : task)));
-			setSavedConfirmation((previous) => ({ id: variables.id, count: (previous?.count ?? 0) + 1 }));
+			setTasks((previous) =>
+				previous.map((task) =>
+					task.id === variables.id
+						? {
+								...task,
+								assigneeId: result.assignedTask.assignedToId,
+								assigneeName: member?.name ?? null,
+								assigneeEmail: member?.email ?? null,
+								cadenceTarget: result.assignedTask.cadenceTarget,
+								cadenceIntervalMinutes: result.assignedTask.cadenceIntervalMinutes,
+								isRecurring: result.assignedTask.isRecurring,
+							}
+						: task,
+				),
+			);
 			const label = tasks.find((task) => task.id === variables.id)?.presetLabel ?? t("Task");
-			const leavesFilter =
-				assigneeFilter !== ASSIGNEE_ALL_VALUE && (updates.assigneeId ?? UNASSIGNED_VALUE) !== assigneeFilter;
-			// Only a row the save moves out of the filter needs retaining.
-			if (leavesFilter) {
-				setStickyRowIds((sticky) => new Set(sticky).add(variables.id));
-			}
-			setAnnouncement((previous) => ({
-				text: leavesFilter
-					? t("{{task}} saved. It no longer matches the assignee filter.", { task: label })
-					: t("{{task}} saved.", { task: label }),
-				count: previous.count + 1,
-			}));
+			toast({ title: t("{{task}} saved.", { task: label }) });
+			setSavedFlashId(variables.id);
+			closeEditor();
 			router.refresh();
 		},
 		onError: (error) => {
@@ -401,15 +233,13 @@ export const AssignedTasksManager = ({ householdId, initialTasks, members, highl
 	const deleteMutation = trpc.assignedTasks.delete.useMutation({
 		onMutate: async (variables) => {
 			const previousTasks = tasks;
-			setTasks((prev) => prev.filter((task) => task.id !== variables.id));
+			setTasks((previous) => previous.filter((task) => task.id !== variables.id));
 			return { previousTasks };
 		},
 		onError: (error, _variables, context) => {
 			if (context?.previousTasks) {
 				setTasks(context.previousTasks);
 			}
-			// The row is back, so focus returns to it instead of a neighbour.
-			setFocusAfterRemove((pending) => pending && { removedId: "", targetId: pending.removedId });
 			toast({
 				title: t("Unable to remove task"),
 				description: error.message ?? t("Please try again."),
@@ -422,57 +252,74 @@ export const AssignedTasksManager = ({ householdId, initialTasks, members, highl
 		},
 	});
 
-	const handleSave = (taskId: string) => {
-		const task = tasks.find((item) => item.id === taskId);
-		if (!task) {
+	const handleSave = () => {
+		if (!editing || !draft) {
 			return;
 		}
-
-		const cadenceTarget = task.isRecurring ? Math.max(1, Math.floor(task.cadenceTarget || 1)) : DEFAULT_CADENCE_TARGET;
-		const cadenceIntervalMinutes = task.isRecurring
-			? Math.max(1, task.cadenceIntervalMinutes || 1)
-			: DEFAULT_CADENCE_INTERVAL_MINUTES;
-
 		updateMutation.mutate({
 			householdId,
-			id: taskId,
-			cadenceTarget,
-			cadenceIntervalMinutes,
-			isRecurring: task.isRecurring,
-			assigneeId: task.assigneeId,
+			id: editing.id,
+			cadenceTarget: draft.isRecurring ? Math.max(1, Math.floor(draft.cadenceTarget || 1)) : DEFAULT_CADENCE_TARGET,
+			cadenceIntervalMinutes: draft.isRecurring
+				? Math.max(1, draft.cadenceIntervalMinutes || 1)
+				: DEFAULT_CADENCE_INTERVAL_MINUTES,
+			isRecurring: draft.isRecurring,
+			assigneeId: draft.assigneeId,
 		});
 	};
 
-	const handleDelete = (taskId: string) => {
-		// Focus moves to a neighbouring row (or the heading) once the dialog closes, since the trigger is removed.
-		const index = filteredTasks.findIndex((task) => task.id === taskId);
-		const neighbour = filteredTasks[index + 1] ?? filteredTasks[index - 1];
-		setFocusAfterRemove({ removedId: taskId, targetId: neighbour?.id ?? FOCUS_HEADING });
-		deleteMutation.mutate({ householdId, id: taskId });
-	};
-
-	const isPending = updateMutation.isPending || deleteMutation.isPending;
-	const savingTaskId = updateMutation.isPending ? updateMutation.variables?.id : undefined;
-
-	// Row controls are disabled while the removal is pending, so focus waits for it to settle.
-	useEffect(() => {
-		if (!focusAfterRemove || isPending || tasks.some((task) => task.id === focusAfterRemove.removedId)) {
+	const handleRemove = () => {
+		if (!editing) {
 			return;
 		}
-		const { targetId } = focusAfterRemove;
-		requestAnimationFrame(() => {
-			if (targetId === FOCUS_HEADING) {
-				(showAllRef.current ?? headingRef.current)?.focus();
-			} else {
-				focusTaskRow(targetId);
-			}
-			setFocusAfterRemove(null);
+		// The card is about to go, so focus moves to its neighbour, or the heading when it was the last.
+		const index = orderedTasks.findIndex((task) => task.id === editing.id);
+		const neighbour = orderedTasks[index + 1] ?? orderedTasks[index - 1];
+		focusAfterCloseRef.current = neighbour?.id ?? null;
+		deleteMutation.mutate({ householdId, id: editing.id });
+		closeEditor();
+	};
+
+	const isSaving = updateMutation.isPending;
+
+	const getCardFacts = (task: AssignedTaskRow) => {
+		const facts: TaskFact[] = [];
+		if (task.cycleState === "awaitingApproval") {
+			facts.push({
+				key: "awaiting",
+				content: t("Awaiting approval"),
+				className: "whitespace-nowrap font-medium text-foreground/80",
+			});
+		}
+		const target = Math.max(task.cadenceTarget, 1);
+		facts.push({
+			key: "cadence",
+			content: (
+				<>
+					{task.isRecurring ? formatCadenceInterval(task.cadenceIntervalMinutes, t) : t("One-off")}
+					{target > 1 ? <ProgressDots progress={Math.min(task.progress.completed, target)} target={target} /> : null}
+				</>
+			),
+			className: "gap-1.5 whitespace-nowrap",
 		});
-	}, [focusAfterRemove, isPending, tasks]);
+		if (task.cycleState === "done") {
+			facts.push({
+				key: "done",
+				content: (
+					<>
+						<CheckIcon className="h-3 w-3" aria-hidden="true" />
+						{task.isRecurring ? t("Done this cycle") : t("Done")}
+					</>
+				),
+				className: "gap-1 whitespace-nowrap text-emerald-700 dark:text-emerald-400",
+			});
+		}
+		return facts;
+	};
 
 	// Progress reflects the saved schedule, so an unsaved schedule change would contradict it.
-	const formatProgress = (task: AssignedTaskRow) =>
-		isCadenceDirty(task)
+	const formatProgress = (task: AssignedTaskRow, current: Draft) =>
+		isScheduleChanged(current, task)
 			? t("Save to update progress")
 			: task.progress.isRecurring
 				? t("{{completed}}/{{target}} this cycle", {
@@ -484,342 +331,255 @@ export const AssignedTasksManager = ({ householdId, initialTasks, members, highl
 						target: task.progress.target,
 					});
 
-	const highlightClass = (task: AssignedTaskRow) =>
-		task.id === highlightTaskId
-			? "animate-row-highlight motion-reduce:animate-none motion-reduce:bg-emerald-500/10 motion-reduce:shadow-[inset_3px_0_0_oklch(69.6%_0.17_162.48)]"
-			: undefined;
-
-	const renderAssignee = (task: AssignedTaskRow, id?: string) => (
-		<Select
-			value={task.assigneeId ?? UNASSIGNED_VALUE}
-			onValueChange={(value) => {
-				// A draft like the cadence fields, saved with the row so neither edit discards the other.
-				const member = members.find((item) => item.id === value);
-				updateTask(task.id, {
-					assigneeId: member?.id ?? null,
-					assigneeName: member?.name ?? null,
-					assigneeEmail: member?.email ?? null,
-				});
-			}}
-			disabled={isPending}
-		>
-			<SelectTrigger id={id} aria-label={id ? undefined : t("Assignee for {{task}}", { task: task.presetLabel })}>
-				<SelectValue>
-					{task.assigneeId === null ? t("Open") : (task.assigneeName ?? task.assigneeEmail ?? t("Unknown"))}
-				</SelectValue>
-			</SelectTrigger>
-			<SelectContent>
-				<SelectItem value={UNASSIGNED_VALUE}>{t("Open")}</SelectItem>
-				{members.map((member) => (
-					<SelectItem key={member.id} value={member.id}>
-						{member.name ?? member.email ?? t("Unknown")}
-					</SelectItem>
-				))}
-			</SelectContent>
-		</Select>
-	);
-
-	const renderRepeats = (task: AssignedTaskRow, id?: string) => (
-		<Select
-			value={task.isRecurring ? String(task.cadenceIntervalMinutes) : CADENCE_NONE_VALUE}
-			onValueChange={(value) => {
-				if (!value) {
-					return;
-				}
-				if (value === CADENCE_NONE_VALUE) {
-					toggleRecurring(task.id, false);
-					return;
-				}
-				updateTask(task.id, {
-					cadenceIntervalMinutes: Number.parseInt(value, 10),
-					isRecurring: true,
-				});
-			}}
-			disabled={isPending}
-		>
-			<SelectTrigger id={id} aria-label={id ? undefined : t("Repeats for {{task}}", { task: task.presetLabel })}>
-				<SelectValue placeholder={t("Select repeat interval")} />
-			</SelectTrigger>
-			<SelectContent>
-				{CADENCE_OPTIONS.map((option) => (
-					<SelectItem key={option.value} value={option.value}>
-						{formatCadenceOption(option.value, t)}
-					</SelectItem>
-				))}
-			</SelectContent>
-		</Select>
-	);
-
-	const renderTarget = (task: AssignedTaskRow, id: string, className?: string) => (
-		<Input
-			id={id}
-			type="number"
-			inputMode="numeric"
-			min={1}
-			className={className}
-			value={task.cadenceTarget || ""}
-			onChange={(event) =>
-				// Empty while retyping; clamped on blur and save.
-				updateTask(task.id, { cadenceTarget: Number.parseInt(event.target.value, 10) || 0 })
-			}
-			onBlur={() => updateTask(task.id, { cadenceTarget: Math.max(1, task.cadenceTarget || 1) })}
-			disabled={isPending}
-		/>
-	);
-
-	const showsSave = (task: AssignedTaskRow) =>
-		isDirty(task) || savingTaskId === task.id || savedConfirmation?.id === task.id;
-
-	// aria-disabled rather than disabled while saving and confirming, so the button keeps keyboard focus.
-	const renderSave = (task: AssignedTaskRow, className?: string) => {
-		const dirty = isDirty(task);
-		const saving = savingTaskId === task.id;
-		const confirming = !dirty && !saving && savedConfirmation?.id === task.id;
-		const inactive = saving || confirming;
-		return (
-			<Button
-				type="button"
-				size="sm"
-				variant={confirming ? "ghost" : "default"}
-				data-save-for={task.id}
-				disabled={isPending && !saving}
-				aria-disabled={inactive || undefined}
-				onClick={() => {
-					if (dirty && !inactive) {
-						handleSave(task.id);
-					}
-				}}
-				aria-label={
-					confirming ? t("{{task}} saved", { task: task.presetLabel }) : t("Save {{task}}", { task: task.presetLabel })
-				}
-				className={cn("h-9", !showsSave(task) && "invisible", className)}
-			>
-				{saving ? (
-					<Loader2Icon className="h-4 w-4 animate-spin" />
-				) : confirming ? (
-					<>
-						<CheckIcon className="mr-1 h-4 w-4" aria-hidden="true" />
-						{t("Saved")}
-					</>
-				) : (
-					t("Save")
-				)}
-			</Button>
-		);
-	};
-
-	const renderRemove = (task: AssignedTaskRow) => (
-		<AlertDialog>
-			<AlertDialogTrigger asChild>
-				<Button
-					type="button"
-					size="icon"
-					variant="ghost"
-					disabled={isPending}
-					aria-label={t("Remove {{task}}", { task: task.presetLabel })}
-					className="h-9 w-9 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-				>
-					<Trash2Icon className="h-4 w-4" />
-				</Button>
-			</AlertDialogTrigger>
-			<AlertDialogContent
-				onCloseAutoFocus={(event) => {
-					if (focusAfterRemove?.removedId === task.id) {
-						event.preventDefault();
-					}
-				}}
-			>
-				<AlertDialogHeader>
-					<AlertDialogTitle>{t("Remove task?")}</AlertDialogTitle>
-					<AlertDialogDescription>
-						{t("This removes the task from the list. Its completions stay in Done.")}
-					</AlertDialogDescription>
-				</AlertDialogHeader>
-				<AlertDialogFooter>
-					<AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-					<AlertDialogAction
-						type="button"
-						onClick={() => handleDelete(task.id)}
-						className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-					>
-						{t("Remove")}
-					</AlertDialogAction>
-				</AlertDialogFooter>
-			</AlertDialogContent>
-		</AlertDialog>
-	);
+	const highlighted = (taskId: string) => taskId === highlightTaskId || taskId === savedFlashId;
 
 	return (
 		<Card>
-			<CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-				<div className="space-y-1">
+			<CardHeader>
+				<div className="flex items-baseline gap-2">
 					<CardTitle ref={headingRef} tabIndex={-1} className="text-xl focus:outline-none">
 						{t("All tasks")}
 					</CardTitle>
-					<CardDescription>{t("Change who does a task and how often, then save the row.")}</CardDescription>
+					{tasks.length > 0 ? <span className="text-sm tabular-nums text-muted-foreground">{tasks.length}</span> : null}
 				</div>
-				{sortedTasks.length > 0 ? (
-					<div className="sm:min-w-[220px]">
-						<Select
-							value={assigneeFilter}
-							onValueChange={(value) => {
-								setAssigneeFilter(value);
-								setStickyRowIds(new Set());
-							}}
-							disabled={isPending}
-						>
-							<SelectTrigger aria-label={t("Filter by assignee")}>
-								<SelectValue placeholder={t("All assignees")} />
-							</SelectTrigger>
-							<SelectContent>
-								<SelectItem value={ASSIGNEE_ALL_VALUE}>{t("All assignees")}</SelectItem>
-								<SelectItem value={UNASSIGNED_VALUE}>{t("Open")}</SelectItem>
-								{assigneeOptions.map((option) => (
-									<SelectItem key={option.id} value={option.id}>
-										{option.label}
-									</SelectItem>
-								))}
-							</SelectContent>
-						</Select>
-					</div>
-				) : null}
+				<CardDescription>{t("Tap a task to change who does it and how often.")}</CardDescription>
 			</CardHeader>
 			<CardContent>
-				<p role="status" aria-live="polite" className="sr-only">
-					<span key={announcement.count}>{announcement.text}</span>
-				</p>
-				{sortedTasks.length === 0 ? (
+				{tasks.length === 0 ? (
 					<p className="text-sm text-muted-foreground">{t("No tasks yet.")}</p>
-				) : filteredTasks.length === 0 ? (
-					<div className="flex flex-col items-start gap-3 py-4 sm:flex-row sm:items-center">
-						<p className="text-sm text-muted-foreground">{t("No tasks match this filter.")}</p>
-						<Button
-							ref={showAllRef}
-							type="button"
-							variant="outline"
-							size="sm"
-							onClick={() => {
-								setAssigneeFilter(ASSIGNEE_ALL_VALUE);
-								const firstId = sortedTasks[0]?.id;
-								if (firstId) {
-									requestAnimationFrame(() => focusTaskRow(firstId));
-								}
-							}}
-						>
-							{t("Show all assignees")}
-						</Button>
-					</div>
 				) : (
-					<>
-						<div className="hidden md:block">
-							<Table>
-								<TableHeader>
-									<TableRow>
-										<TableHead>{t("Task")}</TableHead>
-										<TableHead className="w-48">{t("Assignee")}</TableHead>
-										<TableHead className="w-44">{t("Repeats")}</TableHead>
-										<TableHead className="w-24">{t("Per period")}</TableHead>
-										<TableHead className="w-32">{t("Progress")}</TableHead>
-										<TableHead className="w-32 text-right">
-											<span className="sr-only">{t("Actions")}</span>
-										</TableHead>
-									</TableRow>
-								</TableHeader>
-								{/* Solid control backgrounds so row hover and highlight tints don't wash them out. */}
-								<TableBody className="[&_button[role=combobox]]:bg-card [&_input]:bg-card">
-									{filteredTasks.map((task) => (
-										<TableRow key={task.id} data-task-id={task.id} className={highlightClass(task)}>
-											<TableCell>
-												<span className="font-semibold">{task.presetLabel}</span>
-												{matchesFilter(task) ? null : (
-													<span className="block text-xs text-muted-foreground">{t("Not in this filter")}</span>
-												)}
-											</TableCell>
-											<TableCell>{renderAssignee(task)}</TableCell>
-											<TableCell>{renderRepeats(task)}</TableCell>
-											<TableCell>
-												{task.isRecurring ? (
-													<>
-														<Label className="sr-only" htmlFor={`cadence-${task.id}`}>
-															{formatCadenceTargetLabel(task.cadenceIntervalMinutes, t)}
-														</Label>
-														{renderTarget(task, `cadence-${task.id}`, "w-20")}
-													</>
-												) : (
-													<>
-														<span className="text-muted-foreground" aria-hidden="true">
-															—
+					<div className="space-y-6">
+						{groups.map((group) => {
+							const headingId = `manage-group-${group.key}`;
+							return (
+								<section key={group.key} aria-labelledby={headingId} className="space-y-2">
+									<h3 id={headingId} className="font-semibold wrap-anywhere">
+										{group.label}
+										<span className="ml-2 font-normal tabular-nums text-muted-foreground">{group.tasks.length}</span>
+									</h3>
+									<ul className="space-y-2">
+										{group.tasks.map((task) => {
+											const factsId = `manage-facts-${task.id}`;
+											const pointsId = `manage-points-${task.id}`;
+											return (
+												<li key={task.id}>
+													{/* aria-label replaces the card's text, so its facts and points describe it. */}
+													<button
+														type="button"
+														data-task-id={task.id}
+														aria-label={t("Edit {{task}}", { task: task.presetLabel })}
+														aria-describedby={`${factsId} ${pointsId}`}
+														onClick={() => openEditor(task)}
+														className={cn(
+															raisedCardClassName,
+															tappableCardClassName,
+															"min-h-14",
+															highlighted(task.id) &&
+																"animate-row-highlight motion-reduce:animate-none motion-reduce:bg-emerald-500/10 motion-reduce:shadow-[inset_3px_0_0_oklch(69.6%_0.17_162.48)]",
+														)}
+													>
+														<TaskIconTile iconKey={task.iconKey} />
+														<span className="block min-w-0 flex-1">
+															<span className="block font-semibold wrap-anywhere">{task.presetLabel}</span>
+															<TaskFacts id={factsId} facts={getCardFacts(task)} />
 														</span>
-														<span className="sr-only">{t("Does not repeat")}</span>
-													</>
-												)}
-											</TableCell>
-											<TableCell
-												className={cn(
-													"text-muted-foreground",
-													isCadenceDirty(task) ? "text-xs leading-tight" : "whitespace-nowrap",
-												)}
-											>
-												{formatProgress(task)}
-											</TableCell>
-											<TableCell>
-												<div className="flex items-center justify-end gap-1">
-													{renderSave(task, "w-20")}
-													{renderRemove(task)}
-												</div>
-											</TableCell>
-										</TableRow>
-									))}
-								</TableBody>
-							</Table>
-						</div>
-						<ul className="divide-y md:hidden">
-							{filteredTasks.map((task) => (
-								<li
-									key={task.id}
-									data-task-id={task.id}
-									className={cn(
-										// Every item shares the same inset, so the highlight never changes an item's bounds.
-										"-mx-3 grid gap-3 px-3 py-4 [&_button[role=combobox]]:bg-card [&_input]:bg-card",
-										highlightClass(task),
-									)}
-								>
-									<div className="flex items-start justify-between gap-3">
-										<div className="min-w-0">
-											<p className="font-semibold">{task.presetLabel}</p>
-											{matchesFilter(task) ? null : (
-												<p className="text-xs text-muted-foreground">{t("Not in this filter")}</p>
-											)}
-											<p className="text-sm text-muted-foreground">{formatProgress(task)}</p>
-										</div>
-										<div className="-mr-2">{renderRemove(task)}</div>
-									</div>
-									<div className="grid grid-cols-[minmax(0,1fr)_7rem] gap-4">
-										<div className="col-span-2 grid gap-2">
-											<Label htmlFor={`m-assignee-${task.id}`}>{t("Assignee")}</Label>
-											{renderAssignee(task, `m-assignee-${task.id}`)}
-										</div>
-										<div className={cn("grid content-start gap-2", !task.isRecurring && "col-span-2")}>
-											<Label htmlFor={`m-repeats-${task.id}`}>{t("Repeats")}</Label>
-											{renderRepeats(task, `m-repeats-${task.id}`)}
-										</div>
-										{task.isRecurring ? (
-											<div className="grid content-start gap-2">
-												<Label htmlFor={`m-cadence-${task.id}`} className="whitespace-nowrap">
-													{formatCadenceTargetLabel(task.cadenceIntervalMinutes, t)}
-												</Label>
-												{renderTarget(task, `m-cadence-${task.id}`)}
-											</div>
-										) : null}
-									</div>
-									{/* After the fields, so tabbing from the last edited field reaches Save. */}
-									{showsSave(task) ? renderSave(task, "w-full") : null}
-								</li>
-							))}
-						</ul>
-					</>
+														<TaskPoints points={task.points} id={pointsId} />
+														<span
+															aria-hidden="true"
+															className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-input bg-background text-muted-foreground transition-colors group-hover:border-primary group-hover:text-foreground"
+														>
+															<PencilIcon className="h-4 w-4" />
+														</span>
+													</button>
+												</li>
+											);
+										})}
+									</ul>
+								</section>
+							);
+						})}
+					</div>
 				)}
 			</CardContent>
+			<Dialog
+				open={editing !== null}
+				onOpenChange={(open) => {
+					if (!open) {
+						requestClose();
+					}
+				}}
+			>
+				{editing && draft ? (
+					<DialogContent
+						closeLabel={t("Close")}
+						onCloseAutoFocus={(event) => {
+							// The trigger may have moved group or gone, so focus is placed by id once the list settles.
+							event.preventDefault();
+							const target = focusAfterCloseRef.current;
+							requestAnimationFrame(() => {
+								if (target && document.querySelector(`[data-task-id="${target}"]`)) {
+									focusCard(target);
+								} else {
+									headingRef.current?.focus();
+								}
+							});
+						}}
+					>
+						{editingTask ? (
+							<>
+								<div className="flex items-center gap-3 pr-10">
+									<TaskIconTile iconKey={editingTask.iconKey} />
+									<div className="min-w-0 flex-1">
+										<DialogTitle>{editingTask.presetLabel}</DialogTitle>
+										<DialogDescription className="text-xs">{formatProgress(editingTask, draft)}</DialogDescription>
+									</div>
+									<TaskPoints points={editingTask.points} />
+								</div>
+								<div className="grid gap-2">
+									<Label htmlFor="edit-assignee">{t("Assignee")}</Label>
+									<Select
+										value={draft.assigneeId ?? UNASSIGNED_VALUE}
+										onValueChange={(value) => {
+											// Radix's hidden native select can report "" while items mount; ignore it.
+											if (!value) {
+												return;
+											}
+											updateDraft({ assigneeId: value === UNASSIGNED_VALUE ? null : value });
+										}}
+										disabled={isSaving}
+									>
+										<SelectTrigger id="edit-assignee" className="h-11">
+											<SelectValue />
+										</SelectTrigger>
+										<SelectContent>
+											<SelectItem value={UNASSIGNED_VALUE}>{t("Open")}</SelectItem>
+											{members.map((member) => (
+												<SelectItem key={member.id} value={member.id}>
+													{memberLabel(member)}
+												</SelectItem>
+											))}
+										</SelectContent>
+									</Select>
+								</div>
+								<div className={cn("grid gap-3", draft.isRecurring && "grid-cols-[minmax(0,1fr)_8rem]")}>
+									<div className="grid content-start gap-2">
+										<Label htmlFor="edit-repeats">{t("Repeats")}</Label>
+										<Select
+											value={draft.isRecurring ? String(draft.cadenceIntervalMinutes) : CADENCE_NONE_VALUE}
+											onValueChange={(value) => {
+												if (!value) {
+													return;
+												}
+												// Switching to one-off keeps the schedule in the draft, so switching back restores it.
+												updateDraft(
+													value === CADENCE_NONE_VALUE
+														? { isRecurring: false }
+														: { isRecurring: true, cadenceIntervalMinutes: Number.parseInt(value, 10) },
+												);
+											}}
+											disabled={isSaving}
+										>
+											<SelectTrigger id="edit-repeats" className="h-11">
+												<SelectValue placeholder={t("Select repeat interval")} />
+											</SelectTrigger>
+											<SelectContent>
+												{CADENCE_OPTIONS.map((option) => (
+													<SelectItem key={option.value} value={option.value}>
+														{formatCadenceOption(option.value, t)}
+													</SelectItem>
+												))}
+											</SelectContent>
+										</Select>
+									</div>
+									{draft.isRecurring ? (
+										<div className="grid content-start gap-2">
+											<Label htmlFor="edit-target" className="whitespace-nowrap">
+												{formatCadenceTargetLabel(draft.cadenceIntervalMinutes, t)}
+											</Label>
+											<Input
+												id="edit-target"
+												type="number"
+												inputMode="numeric"
+												min={1}
+												className="h-11"
+												value={draft.cadenceTarget || ""}
+												onChange={(event) =>
+													// Empty while retyping; clamped on blur and save.
+													updateDraft({ cadenceTarget: Number.parseInt(event.target.value, 10) || 0 })
+												}
+												onBlur={() => updateDraft({ cadenceTarget: Math.max(1, draft.cadenceTarget || 1) })}
+												disabled={isSaving}
+											/>
+										</div>
+									) : null}
+								</div>
+								<div className="flex items-center gap-2 pt-1">
+									<AlertDialog>
+										<AlertDialogTrigger asChild>
+											<Button
+												type="button"
+												variant="ghost"
+												disabled={isSaving}
+												className="-ml-2 h-11 px-3 text-destructive hover:bg-destructive/10 hover:text-destructive dark:text-red-400"
+											>
+												<Trash2Icon aria-hidden="true" />
+												{t("Remove")}
+											</Button>
+										</AlertDialogTrigger>
+										<AlertDialogContent>
+											<AlertDialogHeader>
+												<AlertDialogTitle>{t("Remove task?")}</AlertDialogTitle>
+												<AlertDialogDescription>
+													{t("This removes the task from the list. Its completions stay in Done.")}
+												</AlertDialogDescription>
+											</AlertDialogHeader>
+											<AlertDialogFooter>
+												<AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+												<AlertDialogAction
+													type="button"
+													onClick={handleRemove}
+													className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+												>
+													{t("Remove")}
+												</AlertDialogAction>
+											</AlertDialogFooter>
+										</AlertDialogContent>
+									</AlertDialog>
+									<span className="flex-1" />
+									<Button type="button" variant="outline" className="h-11" onClick={requestClose}>
+										{t("Cancel")}
+									</Button>
+									<Button type="button" className="h-11 min-w-20" disabled={!isDirty || isSaving} onClick={handleSave}>
+										{isSaving ? <Loader2Icon className="animate-spin" aria-hidden="true" /> : null}
+										{t("Save")}
+									</Button>
+								</div>
+							</>
+						) : (
+							<>
+								<DialogTitle>{t("Task removed")}</DialogTitle>
+								<DialogDescription>{t("This task is no longer on the list.")}</DialogDescription>
+							</>
+						)}
+					</DialogContent>
+				) : null}
+			</Dialog>
+			<AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}>
+				<AlertDialogContent>
+					<AlertDialogHeader>
+						<AlertDialogTitle>{t("Discard changes?")}</AlertDialogTitle>
+						<AlertDialogDescription>
+							{t("Your changes to {{task}} haven't been saved.", { task: editingTask?.presetLabel ?? t("Task") })}
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>{t("Keep editing")}</AlertDialogCancel>
+						<AlertDialogAction type="button" onClick={closeEditor}>
+							{t("Discard")}
+						</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
 		</Card>
 	);
 };
