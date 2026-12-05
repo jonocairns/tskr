@@ -42,7 +42,6 @@ test("falls back to QUICK for invalid buckets and returns ISO timestamps", () =>
 		assignedAt: task.assignedAt.toISOString(),
 		iconKey: null,
 		dueOn: "2024-01-14T00:00:00.000Z",
-		dueToday: false,
 		nextResetAt: null,
 	});
 });
@@ -73,14 +72,13 @@ test("is due on the last household day of the cycle, across a DST change", () =>
 	const saturday = new Date("2024-09-28T00:00:00.000Z"); // Saturday 12:00 NZST
 	const sunday = new Date("2024-09-29T00:00:00.000Z"); // Sunday 13:00 NZDT, after clocks go forward
 	const sundayMidnight = "2024-09-28T12:00:00.000Z"; // Sunday 00:00 NZST
-	expect(buildEntries(makeTask(), saturday, timeZone)[0]).toMatchObject({ dueOn: sundayMidnight, dueToday: false });
-	expect(buildEntries(makeTask(), sunday, timeZone)[0]).toMatchObject({ dueOn: sundayMidnight, dueToday: true });
+	expect(buildEntries(makeTask(), saturday, timeZone)[0]).toMatchObject({ dueOn: sundayMidnight });
+	expect(buildEntries(makeTask(), sunday, timeZone)[0]).toMatchObject({ dueOn: sundayMidnight });
 });
 
 test("daily tasks have no due day and sub-day cycles keep their reset time", () => {
 	expect(buildEntries(makeTask({ cadenceIntervalMinutes: 1440 }))[0]).toMatchObject({
 		dueOn: null,
-		dueToday: false,
 		nextResetAt: null,
 	});
 	expect(buildEntries(makeTask({ cadenceIntervalMinutes: 720 }))[0]).toMatchObject({
@@ -92,7 +90,6 @@ test("daily tasks have no due day and sub-day cycles keep their reset time", () 
 test("one-offs have no due day or reset date", () => {
 	expect(buildEntries(makeTask({ isRecurring: false }))[0]).toMatchObject({
 		dueOn: null,
-		dueToday: false,
 		nextResetAt: null,
 	});
 	expect(buildEntries(makeTask({ isRecurring: false, logs: [makeLog(NOW)] }))).toEqual([]);

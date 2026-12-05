@@ -80,7 +80,6 @@ const entry = (group: AssignedTaskEntry["group"], overrides: Partial<AssignedTas
 	isRecurring: true,
 	progress: 0,
 	dueOn: null,
-	dueToday: false,
 	nextResetAt: null,
 	...overrides,
 });
@@ -191,18 +190,20 @@ test("pending rows name the completers, have no complete button, and stale compl
 });
 
 test("rows show only the facts that apply: assignee for others, cadence, dots above one, and the due day", async () => {
+	const today = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+	const tomorrow = new Date(today.getTime() + 24 * 60 * 60 * 1000);
 	await renderBoard([
-		entry("mine", { label: "Bins", dueOn: "2024-01-07T00:00:00.000Z", dueToday: true }),
-		entry("open", { label: "Plants", cadenceTarget: 3, progress: 1, dueOn: "2024-01-07T00:00:00.000Z" }),
+		entry("mine", { label: "Bins", dueOn: today.toISOString() }),
+		entry("open", { label: "Plants", cadenceTarget: 3, progress: 1, dueOn: tomorrow.toISOString() }),
 		entry("others", { label: "Garage", isRecurring: false, cadenceTarget: 10, progress: 4 }),
 	]);
 	const rows = Array.from(container.querySelectorAll("li"));
 	expect(rows.map((row) => row.textContent)).toEqual([
-		expect.stringMatching(/^BinsWeeklyDue on .+\+33 points/),
-		expect.stringMatching(/^PlantsWeeklyDue on .+\+33 points/),
+		"BinsWeeklyDue today+33 pointsComplete",
+		"PlantsWeeklyDue tomorrow+33 pointsComplete",
 		expect.stringMatching(/^GarageSamOne-off4\/10\+33 points/),
 	]);
-	expect(rows[0]?.querySelector(".text-amber-700")?.textContent).toMatch(/^Due /);
+	expect(rows[0]?.querySelector(".text-amber-700")?.textContent).toBe("Due today");
 	expect(rows[1]?.querySelector(".text-amber-700")).toBeNull();
 	expect(rows[0]?.querySelector('[role="img"]')).toBeNull();
 	expect(rows[1]?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("1 of 3 done");

@@ -2,7 +2,7 @@ import type { AssignedTaskEntry } from "@/components/AssignedTaskTable";
 import { computeAssignedTaskState, getAssignedTaskPeriodBounds } from "@/lib/assignedTasks";
 import { DURATION_KEYS, type DurationKey, getBucketPoints } from "@/lib/points";
 import { normalizePresetIconKey } from "@/lib/presetIcons";
-import { addDaysInTimeZone, getTimeZoneDayNumber } from "@/lib/timeZones";
+import { addDaysInTimeZone } from "@/lib/timeZones";
 
 type AssignedTaskRecord = {
 	id: string;
@@ -77,7 +77,6 @@ export const buildAssignedTaskEntries = ({
 			task.cadenceIntervalMinutes > MINUTES_IN_DAY &&
 			task.cadenceIntervalMinutes % MINUTES_IN_DAY === 0;
 		const dueOn = hasDueDay && state.nextResetAt ? addDaysInTimeZone(state.nextResetAt, -1, timeZone) : null;
-		const dueToday = dueOn ? getTimeZoneDayNumber(dueOn, timeZone) <= getTimeZoneDayNumber(now, timeZone) : false;
 		const showsReset = task.isRecurring && task.cadenceIntervalMinutes % MINUTES_IN_DAY !== 0;
 
 		return [
@@ -99,7 +98,6 @@ export const buildAssignedTaskEntries = ({
 				isRecurring: task.isRecurring,
 				progress,
 				dueOn: dueOn?.toISOString() ?? null,
-				dueToday,
 				nextResetAt: showsReset ? (state.nextResetAt?.toISOString() ?? null) : null,
 			},
 		] satisfies AssignedTaskEntry[];

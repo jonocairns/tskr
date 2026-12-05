@@ -22,6 +22,7 @@ import type { DateFormat, TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import type { DurationKey } from "@/lib/points";
 import type { PresetIconKey } from "@/lib/presetIcons";
+import { getTimeZoneDayNumber, resolveTimeZone } from "@/lib/timeZones";
 import { trpc } from "@/lib/trpc/react";
 import { cn } from "@/lib/utils";
 
@@ -44,7 +45,6 @@ export type AssignedTaskEntry = {
 	progress: number;
 	// The last household day of a multi-day cycle; daily and one-off tasks have none.
 	dueOn: string | null;
-	dueToday: boolean;
 	// Only sub-day legacy cycles show their reset time instead of a due day.
 	nextResetAt: string | null;
 };
@@ -78,6 +78,7 @@ export const AssignedTaskTable = ({
 	const [confirmEntry, setConfirmEntry] = useState<AssignedTaskEntry | null>(null);
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const formatWhen = useRelativeWhen({ timeZone, dateFormat, timeFormat });
+	const householdTimeZone = resolveTimeZone(timeZone);
 
 	const completeMutation = trpc.assignedTasks.complete.useMutation({
 		onSuccess: (result) => {
@@ -109,7 +110,11 @@ export const AssignedTaskTable = ({
 	const getFacts = (entry: AssignedTaskEntry) => {
 		const facts: Array<{ key: string; content: ReactNode; className?: string }> = [];
 		if (entry.state === "awaitingApproval") {
-			facts.push({ key: "awaiting", content: t("Awaiting approval"), className: "font-medium text-foreground/80" });
+			facts.push({
+				key: "awaiting",
+				content: t("Awaiting approval"),
+				className: "whitespace-nowrap font-medium text-foreground/80",
+			});
 		}
 		if (entry.group === "others" && entry.assigneeLabel) {
 			facts.push({ key: "assignee", content: entry.assigneeLabel });
@@ -132,13 +137,17 @@ export const AssignedTaskTable = ({
 					{target > 1 ? <ProgressDots progress={entry.progress} target={target} /> : null}
 				</>
 			),
-			className: "gap-1.5",
+			className: "gap-1.5 whitespace-nowrap",
 		});
 		if (entry.dueOn) {
+			// Judge "today" with the same clock and zone as the text, so the colour never disagrees with the word.
+			const isDueToday =
+				getTimeZoneDayNumber(new Date(entry.dueOn), householdTimeZone) <=
+				getTimeZoneDayNumber(new Date(), householdTimeZone);
 			facts.push({
 				key: "due",
 				content: t("Due {{when}}", { when: formatWhen(entry.dueOn) }),
-				className: entry.dueToday ? "font-medium text-amber-700 dark:text-amber-400" : undefined,
+				className: cn("whitespace-nowrap", isDueToday && "font-medium text-amber-700 dark:text-amber-400"),
 			});
 		} else if (entry.nextResetAt) {
 			facts.push({ key: "reset", content: t("Resets {{when}}", { when: formatWhen(entry.nextResetAt) }) });
@@ -164,7 +173,8 @@ export const AssignedTaskTable = ({
 										<span
 											key={fact.key}
 											className={cn(
-												"relative inline-flex items-center whitespace-nowrap pl-3 before:absolute before:left-1 before:content-['·']",
+												// Names and "Done by" may be long, so facts wrap (even within an email) unless marked nowrap.
+												"relative inline-flex min-w-0 items-center pl-3 wrap-anywhere before:absolute before:left-1 before:content-['·'_/_'']",
 												fact.className,
 											)}
 										>
@@ -284,7 +294,10 @@ const ProgressDots = ({ progress, target }: { progress: number; target: number }
 			{Array.from({ length: target }, (_, index) => index).map((index) => (
 				<span
 					key={index}
-					className={cn("h-2 w-2 rounded-full", index < progress ? "bg-foreground/75" : "border border-foreground/40")}
+					className={cn(
+						"h-2 w-2 rounded-full",
+						index < progress ? "bg-foreground/75" : "border border-muted-foreground",
+					)}
 				/>
 			))}
 		</span>
