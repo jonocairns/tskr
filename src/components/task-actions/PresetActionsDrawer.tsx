@@ -366,6 +366,7 @@ export const PresetActionsDrawer = ({
 					value={editLabel}
 					onChange={(event) => setEditLabel(event.target.value)}
 					disabled={editFormDisabled}
+					className="h-11 sm:h-9"
 				/>
 			</div>
 			<div className="space-y-2">
@@ -377,6 +378,7 @@ export const PresetActionsDrawer = ({
 					value={editBucket}
 					onChange={setEditBucket}
 					disabled={editFormDisabled}
+					className="h-11 sm:h-9"
 				/>
 			</div>
 			<div className="space-y-2">
@@ -388,6 +390,7 @@ export const PresetActionsDrawer = ({
 					value={editIconKey}
 					onChange={setEditIconKey}
 					disabled={editFormDisabled}
+					className="h-11 sm:h-9"
 					placeholder={t("Pick an icon")}
 					searchPlaceholder={t("Search icons...")}
 					noneLabel={t("No icon")}
@@ -416,18 +419,19 @@ export const PresetActionsDrawer = ({
 						value={editApprovalOverride}
 						onChange={setEditApprovalOverride}
 						disabled={editFormDisabled}
+						className="h-11 sm:h-9"
 					/>
 				</div>
 			) : null}
 			<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-				<Button type="submit" className="w-full" disabled={editFormDisabled || !canUpdate}>
+				<Button type="submit" className="h-11 sm:h-9 w-full" disabled={editFormDisabled || !canUpdate}>
 					{editActionPending ? <Loader2Icon className="mr-2 h-4 w-4 animate-spin" /> : null}
 					{t("Save")}
 				</Button>
 				<Button
 					type="button"
 					variant="outline"
-					className="w-full border-muted-foreground/40 hover:border-muted-foreground/60"
+					className="h-11 sm:h-9 w-full border-muted-foreground/40 hover:border-muted-foreground/60"
 					onClick={cancelEdit}
 					disabled={editFormDisabled}
 				>
@@ -469,6 +473,7 @@ export const PresetActionsDrawer = ({
 					value={customLabel}
 					onChange={(event) => setCustomLabel(event.target.value)}
 					disabled={createFormDisabled}
+					className="h-11 sm:h-9"
 				/>
 			</div>
 			{isPresetMode ? (
@@ -481,6 +486,7 @@ export const PresetActionsDrawer = ({
 						value={customIconKey}
 						onChange={setCustomIconKey}
 						disabled={createFormDisabled}
+						className="h-11 sm:h-9"
 						placeholder={t("Pick an icon")}
 						searchPlaceholder={t("Search icons...")}
 						noneLabel={t("No icon")}
@@ -530,6 +536,7 @@ export const PresetActionsDrawer = ({
 						value={customApprovalOverride}
 						onChange={setCustomApprovalOverride}
 						disabled={createFormDisabled}
+						className="h-11 sm:h-9"
 					/>
 				</div>
 			) : null}
@@ -552,7 +559,7 @@ export const PresetActionsDrawer = ({
 			) : null}
 			<Button
 				type="button"
-				className="h-auto min-h-9 w-full whitespace-normal px-3 py-2 text-center leading-tight"
+				className="h-auto min-h-11 w-full whitespace-normal sm:min-h-9 px-3 py-2 text-center leading-tight"
 				onClick={isPresetMode ? handleCreatePreset : handleLogTimed}
 				disabled={createFormDisabled || !canCreate}
 			>
@@ -563,7 +570,7 @@ export const PresetActionsDrawer = ({
 				<Button
 					type="button"
 					variant="outline"
-					className="w-full"
+					className="h-11 sm:h-9 w-full"
 					onClick={() => setCreateModalOpen(false)}
 					disabled={createFormDisabled}
 				>

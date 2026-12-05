@@ -99,7 +99,7 @@ test.describe("as an approver", () => {
 		await expect(completion).toBeVisible();
 		// Avery completed their own task, so the row names them once.
 		await expect(completion).toContainText("Avery Approver");
-		await expect(completion).not.toContainText("Done by");
+		await expect(completion).not.toContainText("Assigned to");
 		await expect(page.getByText("Quick log", { exact: true })).toHaveCount(0);
 	});
 

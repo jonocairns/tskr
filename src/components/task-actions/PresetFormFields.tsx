@@ -24,15 +24,16 @@ type PresetBucketSelectProps = {
 	value: DurationKey;
 	onChange: (value: DurationKey) => void;
 	disabled?: boolean;
+	className?: string;
 };
 
-export const PresetBucketSelect = ({ id, value, onChange, disabled }: PresetBucketSelectProps) => {
+export const PresetBucketSelect = ({ id, value, onChange, disabled, className }: PresetBucketSelectProps) => {
 	const { t } = useTranslation();
 	const localizedBuckets = useMemo(() => getLocalizedDurationBuckets(t), [t]);
 
 	return (
 		<Select value={value} onValueChange={(next: DurationKey) => onChange(next)} disabled={disabled}>
-			<SelectTrigger id={id}>
+			<SelectTrigger id={id} className={className}>
 				<SelectValue placeholder={t("Points")} />
 			</SelectTrigger>
 			<SelectContent>
@@ -51,14 +52,21 @@ type PresetApprovalOverrideSelectProps = {
 	value: ApprovalOverrideOption;
 	onChange: (value: ApprovalOverrideOption) => void;
 	disabled?: boolean;
+	className?: string;
 };
 
-export const PresetApprovalOverrideSelect = ({ id, value, onChange, disabled }: PresetApprovalOverrideSelectProps) => {
+export const PresetApprovalOverrideSelect = ({
+	id,
+	value,
+	onChange,
+	disabled,
+	className,
+}: PresetApprovalOverrideSelectProps) => {
 	const { t } = useTranslation();
 
 	return (
 		<Select value={value} onValueChange={(next: ApprovalOverrideOption) => onChange(next)} disabled={disabled}>
-			<SelectTrigger id={id}>
+			<SelectTrigger id={id} className={className}>
 				<SelectValue placeholder={t("Use completer's default")} />
 			</SelectTrigger>
 			<SelectContent>

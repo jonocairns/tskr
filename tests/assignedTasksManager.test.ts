@@ -10,10 +10,15 @@ jest.mock("@/lib/trpc/react", () => ({
 			update: {
 				useMutation: (options: typeof mockUpdateOptions) => {
 					mockUpdateOptions = options;
+					return { mutate: jest.fn(), isPending: mockUpdatePending };
+				},
+			},
+			delete: {
+				useMutation: (options: typeof mockDeleteOptions) => {
+					mockDeleteOptions = options;
 					return { mutate: jest.fn(), isPending: false };
 				},
 			},
-			delete: { useMutation: () => ({ mutate: jest.fn(), isPending: false }) },
 		},
 	},
 }));
@@ -31,6 +36,24 @@ type UpdateResult = {
 	};
 };
 let mockUpdateOptions: { onSuccess: (result: UpdateResult, variables: { id: string }) => void };
+let mockUpdatePending = false;
+type DeleteContext = { removedTask?: unknown };
+let mockDeleteOptions: {
+	onMutate: (variables: { id: string }) => Promise<DeleteContext>;
+	onError: (error: Error, variables: { id: string }, context: DeleteContext | undefined) => void;
+};
+
+afterEach(() => {
+	mockUpdatePending = false;
+});
+
+const nextFrame = () => act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+const pressEscape = () =>
+	act(async () => {
+		(document.activeElement ?? document.body).dispatchEvent(
+			new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+		);
+	});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -181,6 +204,93 @@ test("saving closes the sheet and moves the task to its new assignee's group", a
 		await act(async () => mockUpdateOptions.onSuccess(result, { id: "a" }));
 		expect(dialog()).toBeNull();
 		expect(groupLabels()).toEqual(["Yours"]);
+	} finally {
+		await cleanup();
+	}
+});
+
+test("a refresh that changes the open task doesn't count as an unsaved change", async () => {
+	const { render, open, dialog, buttonNamed, cleanup } = setup();
+	try {
+		await render([makeTask("a", 1)]);
+		await open("a");
+		// Someone else changes the task while its sheet is open.
+		await render([makeTask("a", 2)]);
+		await act(async () => buttonNamed("Cancel")?.click());
+		expect(dialog("alertdialog")).toBeNull();
+		expect(dialog()).toBeNull();
+	} finally {
+		await cleanup();
+	}
+});
+
+test("a save finishing for another task leaves the open sheet alone", async () => {
+	const { render, open, target, dialog, cleanup } = setup();
+	const result = {
+		assignedTask: { assignedToId: null, cadenceTarget: 1, cadenceIntervalMinutes: 10080, isRecurring: true },
+	};
+	try {
+		await render([makeTask("a", 1), makeTask("b", 1)]);
+		await open("b");
+		await act(async () => typeInto(target() as HTMLInputElement, "5"));
+		await act(async () => mockUpdateOptions.onSuccess(result, { id: "a" }));
+		expect(dialog()).not.toBeNull();
+		expect(target()?.value).toBe("5");
+	} finally {
+		await cleanup();
+	}
+});
+
+test("the sheet can't be closed while a save is in progress", async () => {
+	const { render, open, target, dialog, buttonNamed, cleanup } = setup();
+	try {
+		await render([makeTask("a", 1)]);
+		await open("a");
+		await act(async () => typeInto(target() as HTMLInputElement, "3"));
+		mockUpdatePending = true;
+		await render([makeTask("a", 1)]);
+		expect(buttonNamed("Cancel")?.disabled).toBe(true);
+		await pressEscape();
+		expect(dialog("alertdialog")).toBeNull();
+		expect(dialog()).not.toBeNull();
+	} finally {
+		await cleanup();
+	}
+});
+
+test("Keep editing returns focus to where it was in the sheet", async () => {
+	const { render, open, target, dialog, buttonNamed, cleanup } = setup();
+	try {
+		await render([makeTask("a", 1)]);
+		await open("a");
+		const input = target() as HTMLInputElement;
+		await act(async () => typeInto(input, "3"));
+		await act(async () => input.focus());
+		await pressEscape();
+		expect(dialog("alertdialog")?.textContent).toContain("Discard changes?");
+		await act(async () => buttonNamed("Keep editing")?.click());
+		await nextFrame();
+		await nextFrame();
+		expect(document.activeElement).toBe(target());
+	} finally {
+		await cleanup();
+	}
+});
+
+test("a failed removal puts back only the removed task", async () => {
+	const { render, card, cleanup } = setup();
+	try {
+		await render([makeTask("a", 1), makeTask("b", 1)]);
+		let context: DeleteContext | undefined;
+		await act(async () => {
+			context = await mockDeleteOptions.onMutate({ id: "a" });
+		});
+		expect(card("a")).toBeNull();
+		// A refresh lands before the removal fails, and must not be undone by the rollback.
+		await render([makeTask("b", 1, "member")]);
+		await act(async () => mockDeleteOptions.onError(new Error("nope"), { id: "a" }, context));
+		expect(card("a")).not.toBeNull();
+		expect(card("b")?.closest("section")?.querySelector("h3")?.firstChild?.textContent).toBe("sam@example.com");
 	} finally {
 		await cleanup();
 	}

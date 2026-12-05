@@ -25,6 +25,7 @@ type PresetIconPickerProps = {
 	// A square, icon-only trigger for placing beside a name field.
 	compact?: boolean;
 	"aria-label"?: string;
+	className?: string;
 };
 
 const ROW_HEIGHT = 36;
@@ -42,6 +43,7 @@ export const PresetIconPicker = ({
 	noResultsLabel = "No icon found.",
 	compact = false,
 	"aria-label": ariaLabel,
+	className,
 }: PresetIconPickerProps) => {
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
@@ -122,6 +124,7 @@ export const PresetIconPicker = ({
 					className={cn(
 						"flex h-9 items-center whitespace-nowrap rounded-md border border-input bg-transparent text-sm shadow-sm ring-offset-background focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
 						compact ? "w-14 shrink-0 justify-center gap-1 hover:bg-accent" : "w-full justify-between px-3 py-2",
+						className,
 					)}
 				>
 					{compact ? (

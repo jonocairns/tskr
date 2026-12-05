@@ -158,9 +158,10 @@ const memberName = (member: WeekViewMember, unknown: string) => member.name ?? m
 const TimelineEntry = ({ entry, showCompleter, timeFormat, timeZone }: TimelineEntryProps) => {
 	const { t } = useTranslation();
 	const isPending = entry.status === "PENDING";
-	const completer = memberName(entry.completedBy, t("Unknown"));
-	// Someone else's task is worth naming; your own task, completed by you, is not.
-	const forOther =
+	// The task's assignee is who it belongs to now: logs don't record it at completion, and tasks can be reassigned,
+	// so it reads as a present-tense "Assigned to", never as whose task it was. It is left off when it matches the
+	// completer.
+	const assignee =
 		entry.assignedTo && entry.assignedTo.id !== entry.completedBy.id
 			? memberName(entry.assignedTo, t("Unknown"))
 			: null;
@@ -177,15 +178,11 @@ const TimelineEntry = ({ entry, showCompleter, timeFormat, timeZone }: TimelineE
 		content: formatTime(entry.occurredAt, timeFormat, timeZone),
 		className: "whitespace-nowrap",
 	});
-	if (forOther) {
-		facts.push({
-			key: "who",
-			content: showCompleter
-				? t("Done by {{name}} for {{assignee}}", { name: completer, assignee: forOther })
-				: t("For {{assignee}}", { assignee: forOther }),
-		});
-	} else if (showCompleter) {
-		facts.push({ key: "who", content: completer });
+	if (showCompleter) {
+		facts.push({ key: "who", content: memberName(entry.completedBy, t("Unknown")) });
+	}
+	if (assignee) {
+		facts.push({ key: "assignee", content: t("Assigned to {{name}}", { name: assignee }) });
 	}
 	if (entry.assignedTaskId === null) {
 		facts.push({ key: "kind", content: t("Quick log"), className: "whitespace-nowrap" });
