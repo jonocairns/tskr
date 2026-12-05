@@ -176,14 +176,12 @@ const TasksPage = async ({ params, searchParams }: Props) => {
 				<WeekViewTimeline
 					header={controls}
 					entries={doneData.timeline}
+					selectedUserId={selectedUserId}
 					timeZone={settings.timeZone}
 					timeFormat={settings.timeFormat}
 					labels={{
 						emptyTitle: t("No completions in this range yet."),
 						emptyDescription: t("Completed tasks will show up here."),
-						completed: t("Completed"),
-						pendingApproval: t("Pending approval"),
-						quickLog: t("Quick log"),
 					}}
 				/>
 			) : (

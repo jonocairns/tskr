@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckIcon, Loader2Icon, TriangleAlertIcon } from "lucide-react";
+import { CheckIcon, Loader2Icon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type SyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
 
@@ -51,6 +51,8 @@ type AssignTaskCardProps = {
 	presets: PresetSummary[];
 	existingTasks: Array<DuplicateTask & { id: string }>;
 	currentUserId: string;
+	// With tasks already listed, the form starts as a single "Add task" bar so the list comes first.
+	startCollapsed?: boolean;
 	onTaskAdded?: (assignedTaskId: string) => void;
 	onViewTask?: (assignedTaskId: string) => void;
 };
@@ -63,6 +65,7 @@ export const AssignTaskCard = ({
 	presets,
 	currentUserId,
 	existingTasks,
+	startCollapsed = false,
 	onTaskAdded,
 	onViewTask,
 }: AssignTaskCardProps) => {
@@ -72,6 +75,7 @@ export const AssignTaskCard = ({
 
 	const [hydrated, setHydrated] = useState(false);
 	useEffect(() => setHydrated(true), []);
+	const [expanded, setExpanded] = useState(!startCollapsed);
 
 	const sortedMembers = useMemo(
 		() => [...members].sort((a, b) => (a.name ?? a.email ?? "").localeCompare(b.name ?? b.email ?? "")),
@@ -290,10 +294,40 @@ export const AssignTaskCard = ({
 		setFocusTarget(null);
 	}, [disabled, focusTarget]);
 
+	if (!expanded) {
+		// Disabled until hydrated, like the form's own submit button, so an early tap is never lost.
+		return (
+			<button
+				type="button"
+				disabled={!hydrated}
+				onClick={() => {
+					setExpanded(true);
+					setFocusTarget("name");
+				}}
+				className="flex min-h-14 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-raised-border bg-card font-semibold transition hover:border-primary/60 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+			>
+				<PlusIcon className="h-5 w-5" aria-hidden="true" />
+				{t("Add task")}
+			</button>
+		);
+	}
+
 	return (
 		<Card>
-			<CardHeader>
+			<CardHeader className="flex-row items-center justify-between space-y-0">
 				<CardTitle className="text-xl">{t("Add task")}</CardTitle>
+				{startCollapsed ? (
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon"
+						aria-label={t("Close")}
+						onClick={() => setExpanded(false)}
+						className="-my-2 -mr-2 h-11 w-11 text-muted-foreground"
+					>
+						<XIcon className="h-5 w-5" aria-hidden="true" />
+					</Button>
+				) : null}
 			</CardHeader>
 			<CardContent>
 				<form ref={formRef} className="grid gap-6" onSubmit={handleSubmit} noValidate>

@@ -1,4 +1,5 @@
 import { DURATION_KEYS, type DurationKey } from "@/lib/points";
+import { normalizePresetIconKey, type PresetIconKey } from "@/lib/presetIcons";
 import {
 	addDaysInTimeZone,
 	addMonthsInTimeZone,
@@ -42,7 +43,7 @@ const getRangeForPreset = ({ preset, now, timeZone }: { preset: WeekViewPreset; 
 	return { start, end, labelKey: preset };
 };
 
-type WeekViewMember = { id: string; name: string | null; email: string | null };
+export type WeekViewMember = { id: string; name: string | null; email: string | null };
 
 export type WeekViewCompletedEntry = {
 	id: string;
@@ -52,6 +53,7 @@ export type WeekViewCompletedEntry = {
 	points: number;
 	status: "APPROVED" | "PENDING";
 	bucket: DurationKey | null;
+	iconKey: PresetIconKey | null;
 	assignedTaskId: string | null;
 	assignedTo: WeekViewMember | null;
 	completedBy: WeekViewMember;
@@ -68,6 +70,7 @@ type CompletedLogRecord = {
 	createdAt: Date;
 	assignedTaskId: string | null;
 	assignedTask: { assignedTo: WeekViewMember | null } | null;
+	preset?: { iconKey: string | null } | null;
 	user: WeekViewMember;
 };
 
@@ -152,6 +155,7 @@ const buildCompletedEntries = (completedLogs: CompletedLogRecord[]) => {
 		points: log.points,
 		status: resolveCompletedStatus(log.status),
 		bucket: resolveBucket(log.duration),
+		iconKey: normalizePresetIconKey(log.preset?.iconKey),
 		assignedTaskId: log.assignedTaskId,
 		assignedTo: log.assignedTask?.assignedTo ?? null,
 		completedBy: log.user,

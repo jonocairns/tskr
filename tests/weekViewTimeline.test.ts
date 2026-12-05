@@ -238,3 +238,15 @@ test("preserves assignee, Open, completer and quick-log details", () => {
 		assignedTo: null,
 	});
 });
+
+test("carries the logged item's icon, or none for logs without an item", () => {
+	const result = buildWeekViewTimeline({
+		completedLogs: [
+			makeLog({ id: "log-icon", preset: { iconKey: "PawPrint" } }),
+			makeLog({ id: "log-none", createdAt: atZoned(TIME_ZONE, 2024, 1, 3, 10, 0) }),
+		],
+	});
+
+	expect(result.timeline.find((entry) => entry.id === "log-icon")?.iconKey).toBe("PawPrint");
+	expect(result.timeline.find((entry) => entry.id === "log-none")?.iconKey).toBeNull();
+});

@@ -134,8 +134,9 @@ export const WeekViewRangeControls = ({
 				)}
 			</div>
 			{tab === "done" ? (
-				<div className="flex w-full min-w-0 flex-col items-start gap-3 lg:w-auto lg:items-end">
-					<div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:justify-end">
+				<div className="w-full min-w-0 lg:w-auto">
+					{/* One scrolling row on phones (bleeding to the card edge) keeps 40px chips from wrapping. */}
+					<div className="-mx-6 flex items-center gap-2 overflow-x-auto px-6 [scrollbar-width:none] lg:mx-0 lg:flex-wrap lg:justify-end lg:overflow-visible lg:px-0">
 						{WEEK_VIEW_PRESETS.map((option) => {
 							const isActive = range.labelKey === option;
 							return (
@@ -145,7 +146,7 @@ export const WeekViewRangeControls = ({
 									onClick={() => onPresetChange(option)}
 									disabled={isPending}
 									className={cn(
-										"cursor-pointer rounded-full border px-3 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+										"inline-flex h-10 shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full border px-3.5 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
 										isActive
 											? "border-transparent bg-primary text-primary-foreground"
 											: "border-border bg-transparent text-muted-foreground hover:border-foreground/30 hover:text-foreground",
@@ -161,7 +162,7 @@ export const WeekViewRangeControls = ({
 									type="button"
 									aria-label={labels.dateRange}
 									disabled={isPending}
-									className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 lg:ml-1"
+									className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-full border border-dashed border-border px-3.5 text-[13px] font-medium text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
 								>
 									<CalendarIcon className="size-4" aria-hidden />
 									<span>{rangeLabel}</span>
