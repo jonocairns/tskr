@@ -188,13 +188,13 @@ export const AssignedTaskTable = ({
 							<span aria-hidden="true">{t("+{{points}}", { points: entry.points })}</span>
 							<span className="sr-only">{t("{{count}} points", { count: entry.points })}</span>
 						</span>
-						<div className="flex w-10 shrink-0 justify-end sm:w-[6.75rem]">
+						<div className="flex w-11 shrink-0 justify-end sm:w-[6.75rem]">
 							{entry.state === "available" ? (
 								<Button
 									type="button"
 									variant="outline"
 									disabled={isPending}
-									className="h-10 w-10 px-0 sm:h-8 sm:w-auto sm:px-3 sm:text-xs"
+									className="h-11 w-11 px-0 sm:h-8 sm:w-auto sm:px-3 sm:text-xs"
 									aria-label={t("Complete {{task}}", { task: entry.label })}
 									onClick={() => {
 										if (entry.assignedToOther) {
