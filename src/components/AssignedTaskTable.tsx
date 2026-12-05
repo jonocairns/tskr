@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckIcon } from "lucide-react";
+import { CheckIcon, ClockIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useState } from "react";
 import { PresetIconGlyph } from "@/components/task-actions/presetIcons";
@@ -14,7 +14,7 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/AlertDialog";
-import { Button } from "@/components/ui/Button";
+import { ToastAction } from "@/components/ui/Toast";
 import { useRelativeWhen } from "@/hooks/useRelativeWhen";
 import { useToast } from "@/hooks/useToast";
 import { formatCadenceInterval } from "@/lib/assignedTasksCadence";
@@ -80,15 +80,50 @@ export const AssignedTaskTable = ({
 	const formatWhen = useRelativeWhen({ timeZone, dateFormat, timeFormat });
 	const householdTimeZone = resolveTimeZone(timeZone);
 
+	const utils = trpc.useUtils();
+
+	const revertMutation = trpc.logs.updateStatus.useMutation({
+		onSuccess: () => {
+			toast({ title: t("Entry reverted"), description: t("The points from this entry were removed.") });
+			utils.logs.invalidate();
+			router.refresh();
+		},
+		onError: (error) => {
+			toast({
+				title: t("Unable to undo"),
+				description: error.message ?? t("Try again shortly."),
+				variant: "destructive",
+			});
+			router.refresh();
+		},
+	});
+
 	const completeMutation = trpc.assignedTasks.complete.useMutation({
 		onSuccess: (result) => {
 			const isPendingApproval = result.entry.status === "PENDING";
+			// A whole card completes on one tap, so the toast offers Undo like Quick log. Send one revert per toast.
+			let undoRequested = false;
 			toast({
 				title: isPendingApproval ? t("Submitted for approval") : t("Task completed"),
 				description: isPendingApproval
 					? t("Completion logged and waiting on approval.")
 					: t("Completion logged and points added."),
+				variant: isPendingApproval ? "warning" : "success",
+				duration: 8000,
+				action: (
+					<ToastAction
+						altText={t("Undo from History")}
+						onClick={() => {
+							if (undoRequested) return;
+							undoRequested = true;
+							revertMutation.mutate({ id: result.entry.id, action: "revert" });
+						}}
+					>
+						{t("Undo")}
+					</ToastAction>
+				),
 			});
+			utils.logs.invalidate();
 			router.refresh();
 		},
 		onError: (error) => {
@@ -155,64 +190,96 @@ export const AssignedTaskTable = ({
 		return facts;
 	};
 
+	const handleTap = (entry: AssignedTaskEntry) => {
+		if (entry.assignedToOther) {
+			setConfirmEntry(entry);
+			setConfirmOpen(true);
+		} else {
+			handleComplete(entry.id);
+		}
+	};
+
+	// Spans only: the available card is a button, which allows phrasing content alone.
+	const renderContent = (entry: AssignedTaskEntry, factsId: string) => (
+		<>
+			<span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+				<PresetIconGlyph iconKey={entry.iconKey} className="h-5 w-5 text-foreground" />
+			</span>
+			<span className="block min-w-0 flex-1">
+				<span
+					className={cn(
+						"block break-words font-semibold",
+						entry.state === "awaitingApproval" && "text-muted-foreground",
+					)}
+				>
+					{entry.label}
+				</span>
+				{/* Each fact carries a leading separator; the negative margin clips the one that starts a line. */}
+				<span className="mt-0.5 block overflow-hidden text-xs font-normal text-muted-foreground">
+					<span id={factsId} className="-ml-3 flex flex-wrap items-center gap-y-0.5">
+						{getFacts(entry).map((fact) => (
+							<span
+								key={fact.key}
+								className={cn(
+									// Names and "Done by" may be long, so facts wrap (even within an email) unless marked nowrap.
+									"relative inline-flex min-w-0 items-center pl-3 wrap-anywhere before:absolute before:left-1 before:content-['·'_/_'']",
+									fact.className,
+								)}
+							>
+								{fact.content}
+							</span>
+						))}
+					</span>
+				</span>
+			</span>
+			<span className="shrink-0 text-sm font-semibold tabular-nums">
+				<span aria-hidden="true">{t("+{{points}}", { points: entry.points })}</span>
+				<span className="sr-only">{t("{{count}} points", { count: entry.points })}</span>
+			</span>
+		</>
+	);
+
+	const cardClassName =
+		"flex w-full items-center gap-3 rounded-xl border border-raised-border bg-raised px-3 py-2.5 text-left shadow-sm";
+
 	const renderEntries = (groupEntries: AssignedTaskEntry[]) => (
-		<ul className="divide-y divide-border/70">
+		<ul className="space-y-2">
 			{groupEntries.map((entry) => {
-				const isAwaiting = entry.state === "awaitingApproval";
+				const factsId = `todo-facts-${entry.id}`;
 				return (
-					<li key={entry.id} className="flex items-center gap-3 py-2.5">
-						<span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-							<PresetIconGlyph iconKey={entry.iconKey} className="h-5 w-5 text-foreground" />
-						</span>
-						<div className="min-w-0 flex-1">
-							<p className={cn("break-words font-semibold", isAwaiting && "text-muted-foreground")}>{entry.label}</p>
-							{/* Each fact carries a leading separator; the negative margin clips the one that starts a line. */}
-							<div className="mt-0.5 overflow-hidden text-xs text-muted-foreground">
-								<p className="-ml-3 flex flex-wrap items-center gap-y-0.5">
-									{getFacts(entry).map((fact) => (
-										<span
-											key={fact.key}
-											className={cn(
-												// Names and "Done by" may be long, so facts wrap (even within an email) unless marked nowrap.
-												"relative inline-flex min-w-0 items-center pl-3 wrap-anywhere before:absolute before:left-1 before:content-['·'_/_'']",
-												fact.className,
-											)}
-										>
-											{fact.content}
-										</span>
-									))}
-								</p>
-							</div>
-						</div>
-						<span className="shrink-0 text-sm font-semibold tabular-nums">
-							<span aria-hidden="true">{t("+{{points}}", { points: entry.points })}</span>
-							<span className="sr-only">{t("{{count}} points", { count: entry.points })}</span>
-						</span>
-						<div className="flex w-10 shrink-0 justify-end sm:w-[6.75rem]">
-							{entry.state === "available" ? (
-								// On phones the button is a 44px tap area around a 36px square that matches the icon tile.
-								<Button
-									type="button"
-									variant="outline"
-									disabled={isPending}
-									className="group -mr-1 h-11 w-11 border-0 bg-transparent px-0 shadow-none hover:bg-transparent sm:mr-0 sm:h-8 sm:w-auto sm:border sm:bg-background sm:px-3 sm:text-xs sm:shadow-sm sm:hover:bg-accent"
-									aria-label={t("Complete {{task}}", { task: entry.label })}
-									onClick={() => {
-										if (entry.assignedToOther) {
-											setConfirmEntry(entry);
-											setConfirmOpen(true);
-										} else {
-											handleComplete(entry.id);
-										}
-									}}
+					<li key={entry.id}>
+						{entry.state === "available" ? (
+							// The whole card completes the task, like a Quick log tile; the round tick says so.
+							<button
+								type="button"
+								disabled={isPending}
+								aria-label={t("Complete {{task}}", { task: entry.label })}
+								aria-describedby={factsId}
+								onClick={() => handleTap(entry)}
+								className={cn(
+									cardClassName,
+									"group cursor-pointer transition hover:-translate-y-0.5 hover:border-primary/60 hover:bg-accent/30 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0",
+								)}
+							>
+								{renderContent(entry, factsId)}
+								<span
+									aria-hidden="true"
+									className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-input bg-background text-muted-foreground transition-colors group-hover:border-primary group-hover:text-foreground"
 								>
-									<span className="flex h-9 w-9 items-center justify-center rounded-lg border border-input bg-background shadow-sm transition-colors group-hover:bg-accent sm:contents">
-										<CheckIcon className="h-4 w-4" />
-									</span>
-									<span className="hidden sm:inline">{t("Complete")}</span>
-								</Button>
-							) : null}
-						</div>
+									<CheckIcon className="h-4 w-4" />
+								</span>
+							</button>
+						) : (
+							<div className={cardClassName}>
+								{renderContent(entry, factsId)}
+								<span
+									aria-hidden="true"
+									className="flex h-9 w-9 shrink-0 items-center justify-center text-muted-foreground"
+								>
+									<ClockIcon className="h-4 w-4" />
+								</span>
+							</div>
+						)}
 					</li>
 				);
 			})}

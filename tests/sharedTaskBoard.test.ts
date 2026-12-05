@@ -14,6 +14,12 @@ jest.mock("@/components/task-actions/Context", () => ({
 }));
 jest.mock("@/lib/trpc/react", () => ({
 	trpc: {
+		useUtils: () => ({ logs: { invalidate: mockInvalidateLogs } }),
+		logs: {
+			updateStatus: {
+				useMutation: () => ({ mutate: mockRevert, isPending: false }),
+			},
+		},
 		assignedTasks: {
 			complete: {
 				useMutation: (options: typeof mockCompletionOptions) => {
@@ -45,7 +51,12 @@ const mockToast = jest.fn();
 const mockUsageQuery = jest.fn();
 const mockDelete = jest.fn();
 let mockRole = "APPROVER";
-let mockCompletionOptions: { onError: (error: { message: string; data: { code: string } }) => void };
+const mockRevert = jest.fn();
+const mockInvalidateLogs = jest.fn();
+let mockCompletionOptions: {
+	onSuccess: (result: { entry: { id: string; status: string } }) => void;
+	onError: (error: { message: string; data: { code: string } }) => void;
+};
 let mockUsage = {
 	data: {
 		tasks: [
@@ -199,8 +210,8 @@ test("rows show only the facts that apply: assignee for others, cadence, dots ab
 	]);
 	const rows = Array.from(container.querySelectorAll("li"));
 	expect(rows.map((row) => row.textContent)).toEqual([
-		"BinsWeeklyDue today+33 pointsComplete",
-		"PlantsWeeklyDue tomorrow+33 pointsComplete",
+		"BinsWeeklyDue today+33 points",
+		"PlantsWeeklyDue tomorrow+33 points",
 		expect.stringMatching(/^GarageSamOne-off4\/10\+33 points/),
 	]);
 	expect(rows[0]?.querySelector(".text-amber-700")?.textContent).toBe("Due today");
@@ -210,6 +221,33 @@ test("rows show only the facts that apply: assignee for others, cadence, dots ab
 	expect(rows[1]?.querySelectorAll('[role="img"] > span')).toHaveLength(3);
 	expect(rows[2]?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("4 of 10 done");
 	expect(container.querySelector("h3")?.textContent).toBe("Yours1");
+});
+
+test("completion toasts offer Undo, which reverts the new log once", async () => {
+	await renderBoard([entry("mine")]);
+	await act(async () => mockCompletionOptions.onSuccess({ entry: { id: "log-1", status: "APPROVED" } }));
+	const toastArgs = mockToast.mock.calls.at(-1)?.[0];
+	expect(toastArgs).toMatchObject({ title: "Task completed", variant: "success" });
+	toastArgs.action.props.onClick();
+	toastArgs.action.props.onClick();
+	expect(mockRevert.mock.calls).toEqual([[{ id: "log-1", action: "revert" }]]);
+	expect(mockInvalidateLogs).toHaveBeenCalled();
+});
+
+test("cards describe themselves with their facts, and pending cards are not buttons", async () => {
+	await renderBoard([
+		entry("mine", { label: "Bins" }),
+		entry("open", {
+			label: "Laundry",
+			state: "awaitingApproval",
+			pendingCompleters: [{ name: "Alex", isViewer: false }],
+		}),
+	]);
+	const card = button("Complete Bins");
+	const facts = document.getElementById(card.getAttribute("aria-describedby") ?? "");
+	expect(facts?.textContent).toBe("Weekly");
+	expect(container.querySelectorAll("li button")).toHaveLength(1);
+	expect(container.querySelectorAll("li")[1]?.textContent).toContain("Done by Alex");
 });
 
 test("long others sections start collapsed and done links also work on an empty board", async () => {
