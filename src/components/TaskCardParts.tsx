@@ -1,5 +1,6 @@
 "use client";
 
+import { PlusIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { PresetIconGlyph } from "@/components/task-actions/presetIcons";
 import { useTranslation } from "@/lib/i18nClient";
@@ -17,6 +18,19 @@ export const raisedCardClassName =
 
 export const tappableCardClassName =
 	"group cursor-pointer transition hover:-translate-y-0.5 hover:border-primary/60 hover:bg-accent/30 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0";
+
+// The dashed "add" tile that leads a list (Log one-off task, Add to quick log, Add task); use on an outline Button.
+export const addTileClassName =
+	"group flex h-auto min-h-14 w-full cursor-pointer items-center justify-start gap-3 rounded-xl border-dashed border-primary/40 bg-gradient-to-br from-primary/10 via-background to-background px-3 py-2.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary hover:from-primary/15 hover:shadow-md";
+
+export const AddTileIcon = () => (
+	<span
+		aria-hidden="true"
+		className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white transition-colors group-hover:bg-white/90"
+	>
+		<PlusIcon className="h-5 w-5 text-black" />
+	</span>
+);
 
 export const TaskIconTile = ({ iconKey }: { iconKey: PresetIconKey | null }) => (
 	<span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">

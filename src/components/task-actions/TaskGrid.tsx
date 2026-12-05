@@ -1,5 +1,4 @@
-import { PlusIcon } from "lucide-react";
-
+import { AddTileIcon, addTileClassName } from "@/components/TaskCardParts";
 import { TaskButton } from "@/components/task-actions/TaskButton";
 import type { PresetOption } from "@/components/task-actions/types";
 import { Button } from "@/components/ui/Button";
@@ -35,15 +34,8 @@ export const TaskGrid = ({
 	return (
 		<div>
 			<div className="grid auto-rows-fr grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-				<Button
-					variant="outline"
-					className="group flex h-auto min-h-14 w-full items-center justify-start gap-3 rounded-xl border-dashed border-primary/40 bg-gradient-to-br from-primary/10 via-background to-background px-3 py-2.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary hover:from-primary/15 hover:shadow-md"
-					onClick={onOneOffClick}
-					disabled={disabled}
-				>
-					<span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white transition-colors group-hover:bg-white/90">
-						<PlusIcon className="h-5 w-5 text-black" />
-					</span>
+				<Button variant="outline" className={addTileClassName} onClick={onOneOffClick} disabled={disabled}>
+					<AddTileIcon />
 					<span className="truncate font-semibold">{isEditMode ? t("Add to quick log") : t("Log one-off task")}</span>
 				</Button>
 				{hasNoSavedTasks || hasNoMatchingTasks

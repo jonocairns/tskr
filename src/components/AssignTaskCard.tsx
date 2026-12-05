@@ -1,9 +1,9 @@
 "use client";
 
-import { CheckIcon, Loader2Icon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { CheckIcon, Loader2Icon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type SyntheticEvent, useEffect, useMemo, useRef, useState } from "react";
-
+import { AddTileIcon, addTileClassName } from "@/components/TaskCardParts";
 import {
 	type ApprovalOverrideOption,
 	PresetApprovalOverrideSelect,
@@ -297,18 +297,19 @@ export const AssignTaskCard = ({
 	if (!expanded) {
 		// Disabled until hydrated, like the form's own submit button, so an early tap is never lost.
 		return (
-			<button
+			<Button
 				type="button"
+				variant="outline"
 				disabled={!hydrated}
 				onClick={() => {
 					setExpanded(true);
 					setFocusTarget("name");
 				}}
-				className="flex min-h-14 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-raised-border bg-card font-semibold transition hover:border-primary/60 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+				className={addTileClassName}
 			>
-				<PlusIcon className="h-5 w-5" aria-hidden="true" />
-				{t("Add task")}
-			</button>
+				<AddTileIcon />
+				<span className="font-semibold">{t("Add task")}</span>
+			</Button>
 		);
 	}
 

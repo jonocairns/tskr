@@ -108,7 +108,8 @@ export const PresetIconPicker = ({
 	}, [open]);
 
 	return (
-		<Popover open={open} onOpenChange={setOpen}>
+		// Modal, so its list still scrolls inside a dialog, whose scroll lock would otherwise swallow the wheel.
+		<Popover modal open={open} onOpenChange={setOpen}>
 			<PopoverTrigger asChild>
 				<button
 					type="button"

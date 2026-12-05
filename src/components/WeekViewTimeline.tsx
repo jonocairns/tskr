@@ -129,9 +129,9 @@ const DayGroup = ({ dayLabel, entries, showCompleter, timeFormat, timeZone }: Da
 		.reduce((sum, entry) => sum + entry.points, 0);
 	return (
 		<section>
-			<h2 className="flex items-baseline justify-between gap-3 text-sm font-semibold">
+			<h2 className="flex items-baseline justify-between gap-3 font-semibold">
 				<span>{dayLabel}</span>
-				<span className="font-normal tabular-nums text-muted-foreground">
+				<span className="text-sm font-normal tabular-nums text-muted-foreground">
 					{t("{{count}} done", { count: entries.length })} · {t("+{{points}}", { points: approvedPoints })}
 				</span>
 			</h2>

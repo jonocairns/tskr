@@ -448,7 +448,7 @@ export const AssignedTasksManager = ({
 										}}
 										disabled={isSaving}
 									>
-										<SelectTrigger id="edit-assignee" className="h-11">
+										<SelectTrigger id="edit-assignee" className="h-11 sm:h-9">
 											<SelectValue />
 										</SelectTrigger>
 										<SelectContent>
@@ -479,7 +479,7 @@ export const AssignedTasksManager = ({
 											}}
 											disabled={isSaving}
 										>
-											<SelectTrigger id="edit-repeats" className="h-11">
+											<SelectTrigger id="edit-repeats" className="h-11 sm:h-9">
 												<SelectValue placeholder={t("Select repeat interval")} />
 											</SelectTrigger>
 											<SelectContent>
@@ -501,7 +501,7 @@ export const AssignedTasksManager = ({
 												type="number"
 												inputMode="numeric"
 												min={1}
-												className="h-11"
+												className="h-11 sm:h-9"
 												value={draft.cadenceTarget || ""}
 												onChange={(event) =>
 													// Empty while retyping; clamped on blur and save.
@@ -520,7 +520,7 @@ export const AssignedTasksManager = ({
 												type="button"
 												variant="ghost"
 												disabled={isSaving}
-												className="-ml-2 h-11 px-3 text-destructive hover:bg-destructive/10 hover:text-destructive dark:text-red-400"
+												className="-ml-2 h-11 px-3 text-destructive sm:h-9 hover:bg-destructive/10 hover:text-destructive dark:text-red-400"
 											>
 												<Trash2Icon aria-hidden="true" />
 												{t("Remove")}
@@ -546,10 +546,15 @@ export const AssignedTasksManager = ({
 										</AlertDialogContent>
 									</AlertDialog>
 									<span className="flex-1" />
-									<Button type="button" variant="outline" className="h-11" onClick={requestClose}>
+									<Button type="button" variant="outline" className="h-11 sm:h-9" onClick={requestClose}>
 										{t("Cancel")}
 									</Button>
-									<Button type="button" className="h-11 min-w-20" disabled={!isDirty || isSaving} onClick={handleSave}>
+									<Button
+										type="button"
+										className="h-11 min-w-20 sm:h-9"
+										disabled={!isDirty || isSaving}
+										onClick={handleSave}
+									>
 										{isSaving ? <Loader2Icon className="animate-spin" aria-hidden="true" /> : null}
 										{t("Save")}
 									</Button>
