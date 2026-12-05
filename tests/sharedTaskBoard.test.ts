@@ -1,5 +1,6 @@
 /** @jest-environment jsdom */
 
+jest.mock("@/components/task-actions/presetIcons", () => ({ PresetIconGlyph: () => null }));
 jest.mock("next/navigation", () => ({ useRouter: () => ({ refresh: mockRefresh }) }));
 jest.mock("@/hooks/useToast", () => ({ useToast: () => ({ toast: mockToast }) }));
 jest.mock("@/lib/i18nClient", () => ({
@@ -70,6 +71,7 @@ const entry = (group: AssignedTaskEntry["group"], overrides: Partial<AssignedTas
 	state: "available" as const,
 	pendingCompleters: [],
 	presetId: "preset",
+	iconKey: null,
 	bucket: "QUICK" as const,
 	points: 3,
 	assignedAt: "2024-01-01T00:00:00.000Z",
@@ -77,8 +79,8 @@ const entry = (group: AssignedTaskEntry["group"], overrides: Partial<AssignedTas
 	cadenceIntervalMinutes: 10080,
 	isRecurring: true,
 	progress: 0,
-	completedLastCycle: false,
-	lastCompletedAt: null,
+	dueOn: null,
+	dueToday: false,
 	nextResetAt: null,
 	...overrides,
 });
@@ -162,9 +164,19 @@ test("own and Open tasks complete in one tap; someone else's task requires confi
 	expect(mockComplete).toHaveBeenLastCalledWith({ householdId: "home", id: "others" });
 });
 
-test("pending rows name the completer, have no complete button, and stale completions show the server message and refresh", async () => {
-	await renderBoard([entry("open", { state: "awaitingApproval", pendingCompleters: ["Alex"], progress: 1 })]);
-	expect(container.textContent).toContain("Awaiting approval, done by Alex");
+test("pending rows name the completers, have no complete button, and stale completions show the server message and refresh", async () => {
+	await renderBoard([
+		entry("open", {
+			state: "awaitingApproval",
+			pendingCompleters: [
+				{ name: "Alex", isViewer: false },
+				{ name: "Morgan", isViewer: true },
+			],
+			progress: 1,
+		}),
+	]);
+	expect(container.textContent).toContain("Awaiting approval");
+	expect(container.textContent).toContain("Done by Alex, you");
 	expect(container.querySelector('button[aria-label="Complete open"]')).toBeNull();
 	await act(async () =>
 		mockCompletionOptions.onError({
@@ -176,6 +188,27 @@ test("pending rows name the completer, have no complete button, and stale comple
 		expect.objectContaining({ description: "Task already completed for this cadence" }),
 	);
 	expect(mockRefresh).toHaveBeenCalledTimes(1);
+});
+
+test("rows show only the facts that apply: assignee for others, cadence, dots above one, and the due day", async () => {
+	await renderBoard([
+		entry("mine", { label: "Bins", dueOn: "2024-01-07T00:00:00.000Z", dueToday: true }),
+		entry("open", { label: "Plants", cadenceTarget: 3, progress: 1, dueOn: "2024-01-07T00:00:00.000Z" }),
+		entry("others", { label: "Garage", isRecurring: false, cadenceTarget: 10, progress: 4 }),
+	]);
+	const rows = Array.from(container.querySelectorAll("li"));
+	expect(rows.map((row) => row.textContent)).toEqual([
+		expect.stringMatching(/^BinsWeeklyDue on .+\+33 points/),
+		expect.stringMatching(/^PlantsWeeklyDue on .+\+33 points/),
+		expect.stringMatching(/^GarageSamOne-off4\/10\+33 points/),
+	]);
+	expect(rows[0]?.querySelector(".text-amber-700")?.textContent).toMatch(/^Due /);
+	expect(rows[1]?.querySelector(".text-amber-700")).toBeNull();
+	expect(rows[0]?.querySelector('[role="img"]')).toBeNull();
+	expect(rows[1]?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("1 of 3 done");
+	expect(rows[1]?.querySelectorAll('[role="img"] > span')).toHaveLength(3);
+	expect(rows[2]?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("4 of 10 done");
+	expect(container.querySelector("h3")?.textContent).toBe("Yours1");
 });
 
 test("long others sections start collapsed and done links also work on an empty board", async () => {

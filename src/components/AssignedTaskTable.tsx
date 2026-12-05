@@ -2,8 +2,8 @@
 
 import { CheckIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-
+import { type ReactNode, useState } from "react";
+import { PresetIconGlyph } from "@/components/task-actions/presetIcons";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -14,17 +14,16 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "@/components/ui/AlertDialog";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
-import { Progress } from "@/components/ui/Progress";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 import { useRelativeWhen } from "@/hooks/useRelativeWhen";
 import { useToast } from "@/hooks/useToast";
-import { formatCadenceInterval, getBucketLabels } from "@/lib/assignedTasksCadence";
-import { type DateFormat, formatDateTime, type TimeFormat } from "@/lib/formatDate";
+import { formatCadenceInterval } from "@/lib/assignedTasksCadence";
+import type { DateFormat, TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import type { DurationKey } from "@/lib/points";
+import type { PresetIconKey } from "@/lib/presetIcons";
 import { trpc } from "@/lib/trpc/react";
+import { cn } from "@/lib/utils";
 
 export type AssignedTaskEntry = {
 	id: string;
@@ -32,9 +31,10 @@ export type AssignedTaskEntry = {
 	assignedToOther: boolean;
 	assigneeLabel: string | null;
 	state: "available" | "awaitingApproval";
-	pendingCompleters: Array<string | null>;
+	pendingCompleters: Array<{ name: string | null; isViewer: boolean }>;
 	presetId: string;
 	label: string;
+	iconKey: PresetIconKey | null;
 	bucket: DurationKey;
 	points: number;
 	assignedAt: string;
@@ -42,10 +42,15 @@ export type AssignedTaskEntry = {
 	cadenceIntervalMinutes: number;
 	isRecurring: boolean;
 	progress: number;
-	completedLastCycle: boolean;
-	lastCompletedAt: string | null;
+	// The last household day of a multi-day cycle; daily and one-off tasks have none.
+	dueOn: string | null;
+	dueToday: boolean;
+	// Only sub-day legacy cycles show their reset time instead of a due day.
 	nextResetAt: string | null;
 };
+
+// Dots stay readable up to a week's worth of completions; larger targets use a count.
+const MAX_PROGRESS_DOTS = 7;
 
 type Props = {
 	householdId: string;
@@ -72,16 +77,7 @@ export const AssignedTaskTable = ({
 	// Keep the last entry rendered while the dialog animates closed.
 	const [confirmEntry, setConfirmEntry] = useState<AssignedTaskEntry | null>(null);
 	const [confirmOpen, setConfirmOpen] = useState(false);
-	const bucketLabels = getBucketLabels(t);
 	const formatWhen = useRelativeWhen({ timeZone, dateFormat, timeFormat });
-	const [isMobile, setIsMobile] = useState(false);
-
-	useEffect(() => {
-		const checkMobile = () => setIsMobile(window.innerWidth < 640);
-		checkMobile();
-		window.addEventListener("resize", checkMobile);
-		return () => window.removeEventListener("resize", checkMobile);
-	}, []);
 
 	const completeMutation = trpc.assignedTasks.complete.useMutation({
 		onSuccess: (result) => {
@@ -110,112 +106,104 @@ export const AssignedTaskTable = ({
 
 	const isPending = completeMutation.isPending;
 
+	const getFacts = (entry: AssignedTaskEntry) => {
+		const facts: Array<{ key: string; content: ReactNode; className?: string }> = [];
+		if (entry.state === "awaitingApproval") {
+			facts.push({ key: "awaiting", content: t("Awaiting approval"), className: "font-medium text-foreground/80" });
+		}
+		if (entry.group === "others" && entry.assigneeLabel) {
+			facts.push({ key: "assignee", content: entry.assigneeLabel });
+		}
+		if (entry.state === "awaitingApproval") {
+			if (entry.pendingCompleters.length > 0) {
+				const names = entry.pendingCompleters
+					.map((completer) => (completer.isViewer ? t("you") : (completer.name ?? t("Someone"))))
+					.join(", ");
+				facts.push({ key: "completers", content: t("Done by {{names}}", { names }) });
+			}
+			return facts;
+		}
+		const target = Math.max(entry.cadenceTarget, 1);
+		facts.push({
+			key: "cadence",
+			content: (
+				<>
+					{entry.isRecurring ? formatCadenceInterval(entry.cadenceIntervalMinutes, t) : t("One-off")}
+					{target > 1 ? <ProgressDots progress={entry.progress} target={target} /> : null}
+				</>
+			),
+			className: "gap-1.5",
+		});
+		if (entry.dueOn) {
+			facts.push({
+				key: "due",
+				content: t("Due {{when}}", { when: formatWhen(entry.dueOn) }),
+				className: entry.dueToday ? "font-medium text-amber-700 dark:text-amber-400" : undefined,
+			});
+		} else if (entry.nextResetAt) {
+			facts.push({ key: "reset", content: t("Resets {{when}}", { when: formatWhen(entry.nextResetAt) }) });
+		}
+		return facts;
+	};
+
 	const renderEntries = (groupEntries: AssignedTaskEntry[]) => (
-		// Fixed widths keep every group's columns aligned; the task column takes what is left.
-		<Table className="table-fixed">
-			<TableHeader>
-				<TableRow>
-					<TableHead>{t("Task")}</TableHead>
-					<TableHead className="w-20 text-right sm:hidden">{t("Progress")}</TableHead>
-					<TableHead className="hidden w-32 sm:table-cell lg:w-40">{t("Progress")}</TableHead>
-					<TableHead className="hidden w-48 sm:table-cell lg:w-56">{t("Cadence")}</TableHead>
-					<TableHead className="w-16 text-right sm:w-36">{t("Actions")}</TableHead>
-				</TableRow>
-			</TableHeader>
-			<TableBody>
-				{groupEntries.map((entry) => {
-					const target = Math.max(entry.cadenceTarget, 1);
-					const progressValue = Math.min(100, Math.round((entry.progress / target) * 100));
-					const bgStyle = {
-						backgroundImage: `linear-gradient(to right, rgb(255 255 255 / 0.05) ${progressValue}%, transparent ${progressValue}%)`,
-					};
-					return (
-						<TableRow key={entry.id} style={isMobile ? bgStyle : undefined}>
-							<TableCell className="break-words">
-								<div className="flex flex-col gap-1">
-									<span className="font-semibold">{entry.label}</span>
-									{entry.group === "others" ? (
-										<span className="text-xs text-muted-foreground">
-											{t("Assigned to {{name}}", { name: entry.assigneeLabel ?? t("Unknown") })}
+		<ul className="divide-y divide-border/70">
+			{groupEntries.map((entry) => {
+				const isAwaiting = entry.state === "awaitingApproval";
+				return (
+					<li key={entry.id} className="flex items-center gap-3 py-2.5">
+						<span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+							<PresetIconGlyph iconKey={entry.iconKey} className="h-5 w-5 text-foreground" />
+						</span>
+						<div className="min-w-0 flex-1">
+							<p className={cn("break-words font-semibold", isAwaiting && "text-muted-foreground")}>{entry.label}</p>
+							{/* Each fact carries a leading separator; the negative margin clips the one that starts a line. */}
+							<div className="mt-0.5 overflow-hidden text-xs text-muted-foreground">
+								<p className="-ml-3 flex flex-wrap items-center gap-y-0.5">
+									{getFacts(entry).map((fact) => (
+										<span
+											key={fact.key}
+											className={cn(
+												"relative inline-flex items-center whitespace-nowrap pl-3 before:absolute before:left-1 before:content-['·']",
+												fact.className,
+											)}
+										>
+											{fact.content}
 										</span>
-									) : null}
-									{entry.state === "awaitingApproval" ? (
-										<span className="text-sm text-muted-foreground">
-											{t("Awaiting approval, done by {{names}}", {
-												names: entry.pendingCompleters.map((name) => name ?? t("Someone")).join(", "),
-											})}
-										</span>
-									) : null}
-									{entry.completedLastCycle ? (
-										<Badge variant="secondary" className="w-fit">
-											{t("Completed last cycle")}
-										</Badge>
-									) : null}
-									<span className="text-xs text-muted-foreground">
-										{t("{{count}} pts", { count: entry.points })} - {bucketLabels[entry.bucket]}
-									</span>
-									{entry.lastCompletedAt ? (
-										<span className="text-xs text-muted-foreground">
-											{t("Last completed {{date}}", {
-												date: formatDateTime(entry.lastCompletedAt, { timeZone, dateFormat, timeFormat }),
-											})}
-										</span>
-									) : null}
-									{entry.nextResetAt ? (
-										<span className="text-xs text-muted-foreground">
-											{t("Resets {{when}}", { when: formatWhen(entry.nextResetAt) })}
-										</span>
-									) : null}
-								</div>
-							</TableCell>
-							<TableCell className="text-right text-sm text-muted-foreground sm:hidden">
-								{entry.progress}/{entry.cadenceTarget}
-							</TableCell>
-							<TableCell className="hidden sm:table-cell">
-								<div className="space-y-2">
-									<div className="flex items-center justify-between text-xs text-muted-foreground">
-										<span>
-											{entry.progress}/{entry.cadenceTarget}
-										</span>
-										<span>{progressValue}%</span>
-									</div>
-									<Progress value={progressValue} />
-								</div>
-							</TableCell>
-							<TableCell className="hidden sm:table-cell">
-								<div className="flex flex-wrap items-center gap-2 text-sm">
-									<Badge variant="secondary">{entry.isRecurring ? t("Recurring") : t("One-off")}</Badge>
-									<span className="text-muted-foreground">
-										{entry.isRecurring ? formatCadenceInterval(entry.cadenceIntervalMinutes, t) : t("None")}
-									</span>
-								</div>
-							</TableCell>
-							<TableCell className="text-right">
-								{entry.state === "available" ? (
-									<Button
-										type="button"
-										size="sm"
-										disabled={isPending}
-										aria-label={t("Complete {{task}}", { task: entry.label })}
-										onClick={() => {
-											if (entry.assignedToOther) {
-												setConfirmEntry(entry);
-												setConfirmOpen(true);
-											} else {
-												handleComplete(entry.id);
-											}
-										}}
-									>
-										<CheckIcon className="h-4 w-4 sm:mr-2" />
-										<span className="hidden sm:inline">{t("Complete")}</span>
-									</Button>
-								) : null}
-							</TableCell>
-						</TableRow>
-					);
-				})}
-			</TableBody>
-		</Table>
+									))}
+								</p>
+							</div>
+						</div>
+						<span className="shrink-0 text-sm font-semibold tabular-nums">
+							<span aria-hidden="true">{t("+{{points}}", { points: entry.points })}</span>
+							<span className="sr-only">{t("{{count}} points", { count: entry.points })}</span>
+						</span>
+						<div className="flex w-10 shrink-0 justify-end sm:w-[6.75rem]">
+							{entry.state === "available" ? (
+								<Button
+									type="button"
+									variant="outline"
+									disabled={isPending}
+									className="h-10 w-10 px-0 sm:h-8 sm:w-auto sm:px-3 sm:text-xs"
+									aria-label={t("Complete {{task}}", { task: entry.label })}
+									onClick={() => {
+										if (entry.assignedToOther) {
+											setConfirmEntry(entry);
+											setConfirmOpen(true);
+										} else {
+											handleComplete(entry.id);
+										}
+									}}
+								>
+									<CheckIcon className="h-4 w-4" />
+									<span className="hidden sm:inline">{t("Complete")}</span>
+								</Button>
+							) : null}
+						</div>
+					</li>
+				);
+			})}
+		</ul>
 	);
 	const groups = [
 		{ key: "mine", label: mineLabel ?? t("Yours") },
@@ -223,8 +211,15 @@ export const AssignedTaskTable = ({
 		{ key: "others", label: t("Everyone else's") },
 	];
 
+	const renderHeading = (label: string, count: number) => (
+		<>
+			{label}
+			<span className="ml-2 font-normal tabular-nums text-muted-foreground">{count}</span>
+		</>
+	);
+
 	return (
-		<div className="space-y-4">
+		<div className="space-y-6">
 			{entries.length === 0 ? (
 				<p className="text-sm text-muted-foreground">{t("No tasks to do right now.")}</p>
 			) : (
@@ -233,13 +228,15 @@ export const AssignedTaskTable = ({
 					if (groupEntries.length === 0) return null;
 					return collapseOthers && group.key === "others" && groupEntries.length > 5 ? (
 						<details key={group.key} className="space-y-2">
-							<summary className="cursor-pointer font-semibold">{group.label}</summary>
-							<div className="overflow-x-auto">{renderEntries(groupEntries)}</div>
+							<summary className="cursor-pointer font-semibold">
+								{renderHeading(group.label, groupEntries.length)}
+							</summary>
+							{renderEntries(groupEntries)}
 						</details>
 					) : (
 						<section key={group.key} className="space-y-2">
-							<h3 className="font-semibold">{group.label}</h3>
-							<div className="overflow-x-auto">{renderEntries(groupEntries)}</div>
+							<h3 className="font-semibold">{renderHeading(group.label, groupEntries.length)}</h3>
+							{renderEntries(groupEntries)}
 						</section>
 					);
 				})
@@ -269,5 +266,27 @@ export const AssignedTaskTable = ({
 				</AlertDialogContent>
 			</AlertDialog>
 		</div>
+	);
+};
+
+const ProgressDots = ({ progress, target }: { progress: number; target: number }) => {
+	const { t } = useTranslation();
+	const label = t("{{progress}} of {{target}} done", { progress, target });
+	if (target > MAX_PROGRESS_DOTS) {
+		return (
+			<span className="tabular-nums" aria-label={label} role="img">
+				{progress}/{target}
+			</span>
+		);
+	}
+	return (
+		<span className="inline-flex items-center gap-0.5" aria-label={label} role="img">
+			{Array.from({ length: target }, (_, index) => index).map((index) => (
+				<span
+					key={index}
+					className={cn("h-2 w-2 rounded-full", index < progress ? "bg-foreground/75" : "border border-foreground/40")}
+				/>
+			))}
+		</span>
 	);
 };

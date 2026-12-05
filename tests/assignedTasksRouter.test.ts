@@ -249,7 +249,7 @@ test.each(["PENDING", "APPROVED"] as const)(
 		if (status === "APPROVED") expect(result).toEqual([]);
 		else
 			expect(result).toMatchObject([
-				{ id: task.id, state: "awaitingApproval", progress: 1, pendingCompleters: ["Alex"] },
+				{ id: task.id, state: "awaitingApproval", progress: 1, pendingCompleters: [{ name: "Alex" }] },
 			]);
 	},
 );
