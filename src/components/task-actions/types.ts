@@ -1,4 +1,5 @@
 import type { DurationKey } from "@/lib/points";
+import type { PresetColorKey } from "@/lib/presetColors";
 import type { PresetIconKey } from "@/lib/presetIcons";
 
 export type { PresetSummary } from "@/lib/dashboard/presets";
@@ -9,6 +10,7 @@ export type PresetOption = {
 	bucket: DurationKey;
 	templateKey: string | null;
 	iconKey: PresetIconKey | null;
+	color: PresetColorKey | null;
 	isShared: boolean;
 	sortOrder: number;
 };

@@ -359,6 +359,7 @@ model PresetTask {
   bucket      String
   templateKey String?
   iconKey     String?
+  color       String?
   isShared    Boolean   @default(false)
   approvalOverride ApprovalOverride?
   archivedAt DateTime?

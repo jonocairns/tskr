@@ -56,6 +56,7 @@ export const PresetActionsCard = ({ headerAction }: { headerAction?: ReactNode }
 			bucket: preset.bucket,
 			templateKey: preset.templateKey,
 			iconKey: preset.iconKey,
+			color: preset.color,
 			isShared: preset.isShared,
 			sortOrder: preset.sortOrder,
 		}));

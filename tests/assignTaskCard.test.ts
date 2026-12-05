@@ -31,6 +31,7 @@ const preset = {
 	bucket: "QUICK",
 	templateKey: null,
 	iconKey: null,
+	color: null,
 	isShared: true,
 	sortOrder: 0,
 	createdById: "approver",

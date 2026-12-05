@@ -70,7 +70,8 @@ test("Quick log archive migration preserves tasks, orders, logs and unrelated sc
 		await db.$disconnect();
 		deploy();
 		expect(await db.$queryRaw`SELECT * FROM "PresetTask"`).toEqual(
-			beforeTask.map((task) => ({ ...task, archivedAt: null })),
+			// Later additive columns (such as colour) also arrive empty.
+			beforeTask.map((task) => ({ ...task, archivedAt: null, color: null })),
 		);
 
 		expect(await db.assignedTask.findMany()).toEqual(beforeTasks);

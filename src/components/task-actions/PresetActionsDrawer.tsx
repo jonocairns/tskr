@@ -5,7 +5,7 @@ import { Loader2Icon, PlusIcon } from "lucide-react";
 import type { ReactNode, SyntheticEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-
+import { PresetColorPicker } from "@/components/task-actions/PresetColorPicker";
 import {
 	type ApprovalOverrideOption,
 	PresetApprovalOverrideSelect,
@@ -27,6 +27,7 @@ import { useAsyncAction } from "@/hooks/useAsyncAction";
 import { useTranslation } from "@/lib/i18nClient";
 import type { DurationKey } from "@/lib/points";
 import { getLocalizedDurationBuckets, getLocalizedPresetTasks } from "@/lib/points";
+import type { PresetColorKey } from "@/lib/presetColors";
 import type { PresetIconKey } from "@/lib/presetIcons";
 import { cn } from "@/lib/utils";
 
@@ -46,12 +47,14 @@ type Props = {
 		isShared: boolean,
 		approvalOverride?: "REQUIRE" | "SKIP" | null,
 		iconKey?: PresetIconKey | null,
+		color?: PresetColorKey | null,
 	) => Promise<boolean>;
 	onCreatePresetFromTemplate: (
 		template: PresetTemplate,
 		isShared: boolean,
 		approvalOverride?: "REQUIRE" | "SKIP" | null,
 		iconKey?: PresetIconKey | null,
+		color?: PresetColorKey | null,
 	) => Promise<boolean>;
 	onUpdatePreset: (
 		presetId: string,
@@ -60,6 +63,7 @@ type Props = {
 		isShared: boolean,
 		approvalOverride?: "REQUIRE" | "SKIP" | null,
 		iconKey?: PresetIconKey | null,
+		color?: PresetColorKey | null,
 	) => Promise<boolean>;
 	onDeletePreset: (presetId: string) => Promise<boolean>;
 	onReorderPresets?: (orderedPresetIds: string[]) => Promise<boolean>;
@@ -140,6 +144,7 @@ export const PresetActionsDrawer = ({
 	const [customApprovalOverride, setCustomApprovalOverride] = useState<ApprovalOverrideOption>("DEFAULT");
 	const [customIsShared, setCustomIsShared] = useState(true);
 	const [customIconKey, setCustomIconKey] = useState<PresetIconKey | null>(null);
+	const [customColor, setCustomColor] = useState<PresetColorKey | null>(null);
 	const [taskCreateMode, setTaskCreateMode] = useState<TaskCreateMode>(canManagePresets ? "preset" : "one-off");
 	const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
 	const [editLabel, setEditLabel] = useState("");
@@ -147,6 +152,7 @@ export const PresetActionsDrawer = ({
 	const [editApprovalOverride, setEditApprovalOverride] = useState<ApprovalOverrideOption>("DEFAULT");
 	const [editIsShared, setEditIsShared] = useState(true);
 	const [editIconKey, setEditIconKey] = useState<PresetIconKey | null>(null);
+	const [editColor, setEditColor] = useState<PresetColorKey | null>(null);
 	const [presetSearchQuery, setPresetSearchQuery] = useState("");
 	const [createModalOpen, setCreateModalOpen] = useState(false);
 	const [isMounted, setIsMounted] = useState(false);
@@ -177,6 +183,7 @@ export const PresetActionsDrawer = ({
 		setCustomApprovalOverride("DEFAULT");
 		setCustomIsShared(true);
 		setCustomIconKey(null);
+		setCustomColor(null);
 	};
 
 	const canCreate = customLabel.trim().length >= 2;
@@ -228,7 +235,14 @@ export const PresetActionsDrawer = ({
 
 		await runCreateAction(async () => {
 			const approvalOverride = resolveApprovalOverride(canEditApprovalOverride, customApprovalOverride);
-			const success = await onCreatePreset(customLabel, customBucket, customIsShared, approvalOverride, customIconKey);
+			const success = await onCreatePreset(
+				customLabel,
+				customBucket,
+				customIsShared,
+				approvalOverride,
+				customIconKey,
+				customColor,
+			);
 			if (success) {
 				resetCustomForm();
 				if (useTaskCardGrid) {
@@ -241,7 +255,13 @@ export const PresetActionsDrawer = ({
 	const handleCreatePresetFromTemplate = async (template: PresetTemplate): Promise<void> => {
 		await runCreateAction(async () => {
 			const approvalOverride = resolveApprovalOverride(canEditApprovalOverride, customApprovalOverride);
-			const success = await onCreatePresetFromTemplate(template, customIsShared, approvalOverride, customIconKey);
+			const success = await onCreatePresetFromTemplate(
+				template,
+				customIsShared,
+				approvalOverride,
+				customIconKey,
+				customColor,
+			);
 			if (success) {
 				resetCustomForm();
 			}
@@ -270,6 +290,7 @@ export const PresetActionsDrawer = ({
 		setEditApprovalOverride(preset.approvalOverride ?? "DEFAULT");
 		setEditIsShared(preset.isShared);
 		setEditIconKey(preset.iconKey);
+		setEditColor(preset.color);
 	};
 
 	const cancelEdit = (): void => {
@@ -280,6 +301,7 @@ export const PresetActionsDrawer = ({
 		setEditApprovalOverride("DEFAULT");
 		setEditIsShared(true);
 		setEditIconKey(null);
+		setEditColor(null);
 	};
 
 	const handleUpdatePreset = async (event: SyntheticEvent<HTMLFormElement>, presetId: string): Promise<void> => {
@@ -295,6 +317,7 @@ export const PresetActionsDrawer = ({
 				editIsShared,
 				approvalOverride,
 				editIconKey,
+				editColor,
 			);
 			if (success) {
 				setEditingPresetId(null);
@@ -320,6 +343,7 @@ export const PresetActionsDrawer = ({
 					label={presetDisplayLabels.get(preset.id) ?? preset.label}
 					bucket={preset.bucket}
 					iconKey={preset.iconKey}
+					color={preset.color}
 					disabled={disabled || isEditActionPending}
 					onClick={() => undefined}
 					isEditMode
@@ -347,6 +371,8 @@ export const PresetActionsDrawer = ({
 				onEditIsSharedChange={setEditIsShared}
 				editIconKey={editIconKey}
 				onEditIconKeyChange={setEditIconKey}
+				editColor={editColor}
+				onEditColorChange={setEditColor}
 				canUpdatePreset={canUpdate}
 				onUpdatePreset={handleUpdatePreset}
 				onCancelEdit={cancelEdit}
@@ -397,6 +423,20 @@ export const PresetActionsDrawer = ({
 					searchPlaceholder={t("Search icons...")}
 					noneLabel={t("No icon")}
 					noResultsLabel={t("No icon found.")}
+					presetId={preset.id}
+					color={editColor}
+				/>
+			</div>
+			<div className="space-y-2">
+				<p id={`preset-color-${preset.id}`} className="text-xs font-medium text-muted-foreground">
+					{t("Color")}
+				</p>
+				<PresetColorPicker
+					value={editColor}
+					onChange={setEditColor}
+					presetId={preset.id}
+					disabled={editFormDisabled}
+					labelledBy={`preset-color-${preset.id}`}
 				/>
 			</div>
 			{canManagePresets ? (
@@ -490,6 +530,20 @@ export const PresetActionsDrawer = ({
 						searchPlaceholder={t("Search icons...")}
 						noneLabel={t("No icon")}
 						noResultsLabel={t("No icon found.")}
+						color={customColor}
+					/>
+				</div>
+			) : null}
+			{isPresetMode ? (
+				<div className="space-y-2">
+					<p id="custom-color" className="text-xs font-medium text-muted-foreground">
+						{t("Color")}
+					</p>
+					<PresetColorPicker
+						value={customColor}
+						onChange={setCustomColor}
+						disabled={createFormDisabled}
+						labelledBy="custom-color"
 					/>
 				</div>
 			) : null}
@@ -618,17 +672,14 @@ export const PresetActionsDrawer = ({
 					<Button
 						type="button"
 						variant="outline"
-						className="group flex min-h-20 w-full cursor-pointer flex-col items-start justify-start gap-1 rounded-xl border-dashed border-primary/40 bg-gradient-to-br from-primary/10 via-background to-background px-3 py-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary hover:from-primary/15 hover:shadow-md"
+						className="group flex h-auto min-h-14 w-full cursor-pointer items-center justify-start gap-3 rounded-xl border-dashed border-primary/40 bg-gradient-to-br from-primary/10 via-background to-background px-3 py-2.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary hover:from-primary/15 hover:shadow-md"
 						onClick={() => setCreateModalOpen(true)}
 						disabled={disabled}
 					>
-						<div className="flex items-center gap-2">
-							<div className="rounded-md bg-white p-1.5 transition-colors group-hover:bg-white/90">
-								<PlusIcon className="h-4 w-4 text-black" />
-							</div>
-							<span className="font-semibold">{t("Add to quick log")}</span>
-						</div>
-						<span className="text-xs font-medium leading-tight text-muted-foreground">{t("Open task form")}</span>
+						<span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white transition-colors group-hover:bg-white/90">
+							<PlusIcon className="h-5 w-5 text-black" />
+						</span>
+						<span className="truncate font-semibold">{t("Add to quick log")}</span>
 					</Button>
 					{sortedEditablePresets.length > 0 ? (
 						shouldRenderReorderContext ? (

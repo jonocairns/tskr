@@ -6,6 +6,7 @@ import { z } from "zod";
 import {
 	presetApprovalOverrideSchema,
 	presetBucketSchema,
+	presetColorSchema,
 	presetIconKeySchema,
 	presetLabelSchema,
 } from "@/lib/presetInput";
@@ -28,6 +29,7 @@ const presetSchema = z.object({
 	bucket: presetBucketSchema,
 	templateKey: z.string().trim().min(1).max(100).nullish(),
 	iconKey: presetIconKeySchema,
+	color: presetColorSchema,
 	isShared: z.boolean().optional(),
 	approvalOverride: presetApprovalOverrideSchema,
 });
@@ -39,6 +41,7 @@ const updatePresetSchema = z
 		label: presetLabelSchema.optional(),
 		bucket: presetBucketSchema.optional(),
 		iconKey: presetIconKeySchema,
+		color: presetColorSchema,
 		isShared: z.boolean().optional(),
 		approvalOverride: presetApprovalOverrideSchema,
 	})
@@ -47,6 +50,7 @@ const updatePresetSchema = z
 			data.label ||
 			data.bucket ||
 			data.iconKey !== undefined ||
+			data.color !== undefined ||
 			data.isShared !== undefined ||
 			data.approvalOverride !== undefined,
 		{
@@ -79,6 +83,7 @@ export const presetsRouter = router({
 					bucket: true,
 					templateKey: true,
 					iconKey: true,
+					color: true,
 					isShared: true,
 					createdById: true,
 					approvalOverride: true,
@@ -109,6 +114,7 @@ export const presetsRouter = router({
 				bucket: input.bucket,
 				templateKey: input.templateKey,
 				iconKey: input.iconKey,
+				color: input.color,
 				isShared: input.isShared,
 				approvalOverride: input.approvalOverride,
 			}),
@@ -188,6 +194,7 @@ export const presetsRouter = router({
 				bucket: updates.bucket,
 				templateKey: clearTemplateKey ? null : undefined,
 				iconKey: updates.iconKey === undefined ? undefined : updates.iconKey,
+				color: updates.color === undefined ? undefined : updates.color,
 				isShared: isOwner ? updates.isShared : undefined,
 				approvalOverride: updates.approvalOverride === undefined ? undefined : updates.approvalOverride,
 			},
@@ -198,6 +205,7 @@ export const presetsRouter = router({
 				bucket: true,
 				templateKey: true,
 				iconKey: true,
+				color: true,
 				isShared: true,
 				createdById: true,
 				approvalOverride: true,

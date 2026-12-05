@@ -5,6 +5,7 @@ import { useToast } from "@/hooks/useToast";
 import type { PresetSummary } from "@/lib/dashboard/presets";
 import { useTranslation } from "@/lib/i18nClient";
 import type { DurationKey } from "@/lib/points";
+import { normalizePresetColor } from "@/lib/presetColors";
 import { normalizePresetIconKey } from "@/lib/presetIcons";
 import { shouldClearTemplateKeyOnPresetUpdate } from "@/lib/presetTemplateKey";
 import { trpc } from "@/lib/trpc/react";
@@ -19,6 +20,7 @@ const normalizePreset = <
 		bucket: string;
 		templateKey: string | null;
 		iconKey: string | null;
+		color: string | null;
 		sortOrder: number;
 		createdAt: Date;
 	},
@@ -29,6 +31,7 @@ const normalizePreset = <
 	bucket: preset.bucket as DurationKey,
 	templateKey: preset.templateKey ?? null,
 	iconKey: normalizePresetIconKey(preset.iconKey),
+	color: normalizePresetColor(preset.color),
 	createdAt: preset.createdAt.toISOString(),
 });
 
@@ -75,6 +78,7 @@ export const usePresetMutations = ({ customPresets, setCustomPresetsAction }: Us
 									? null
 									: preset.templateKey,
 								iconKey: variables.iconKey !== undefined ? variables.iconKey : preset.iconKey,
+								color: variables.color !== undefined ? variables.color : preset.color,
 								approvalOverride: variables.approvalOverride ?? preset.approvalOverride,
 							}
 						: preset,

@@ -182,3 +182,48 @@ test("validates the new preset's label and bucket", async () => {
 	).rejects.toMatchObject({ code: "BAD_REQUEST" });
 	expect(await mockPrisma.presetTask.count()).toBe(0);
 });
+
+test("persists a picked colour through createWithPreset and preset create/update", async () => {
+	const { preset } = await assignments("approver").createWithPreset(
+		input({ preset: { label: "Water plants", bucket: "ROUTINE", color: "fuchsia" } }),
+	);
+	expect(preset.color).toBe("fuchsia");
+
+	const presets = presetsRouter.createCaller(callerContext("approver"));
+	const { preset: created } = await presets.create({ householdId, label: "Bins", bucket: "QUICK", color: "teal" });
+	const { preset: automatic } = await presets.create({ householdId, label: "Dishes", bucket: "QUICK" });
+	expect(created.color).toBe("teal");
+	expect(automatic.color).toBeNull();
+
+	await expect(presets.update({ householdId, id: created.id, color: "indigo" })).resolves.toMatchObject({
+		preset: { color: "indigo", label: "Bins" },
+	});
+	await expect(presets.update({ householdId, id: created.id, color: null })).resolves.toMatchObject({
+		preset: { color: null },
+	});
+	// Omitting the colour leaves it unchanged.
+	await presets.update({ householdId, id: preset.id, label: "Water the plants" });
+	const { presets: listed } = await presets.list({ householdId });
+	expect(Object.fromEntries(listed.map((entry) => [entry.label, entry.color]))).toEqual({
+		"Water the plants": "fuchsia",
+		Bins: null,
+		Dishes: null,
+	});
+});
+
+test("rejects unknown colours and colour edits from members who cannot edit tasks", async () => {
+	const presets = presetsRouter.createCaller(callerContext("approver"));
+	await expect(
+		presets.create({ householdId, label: "Bins", bucket: "QUICK", color: "red" as "sky" }),
+	).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	await expect(
+		assignments("approver").createWithPreset(input({ preset: { label: "Bins", bucket: "QUICK", color: "#f00" } })),
+	).rejects.toMatchObject({ code: "BAD_REQUEST" });
+	expect(await mockPrisma.presetTask.count()).toBe(0);
+
+	const { preset } = await presets.create({ householdId, label: "Bins", bucket: "QUICK", color: "sky" });
+	await expect(
+		presetsRouter.createCaller(callerContext("doer")).update({ householdId, id: preset.id, color: "blue" }),
+	).rejects.toMatchObject({ code: "FORBIDDEN" });
+	expect((await mockPrisma.presetTask.findUniqueOrThrow({ where: { id: preset.id } })).color).toBe("sky");
+});
