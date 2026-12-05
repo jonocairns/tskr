@@ -223,6 +223,20 @@ test("rows show only the facts that apply: assignee for others, cadence, dots ab
 	expect(container.querySelector("h3")?.textContent).toBe("Yours1");
 });
 
+test("the due day turns amber early when more completions remain than days left", async () => {
+	const today = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+	const inDays = (days: number) => new Date(today.getTime() + days * 24 * 60 * 60 * 1000).toISOString();
+	await renderBoard([
+		// Two days left (today and tomorrow) with three to go.
+		entry("mine", { id: "behind", label: "Behind", cadenceTarget: 3, progress: 0, dueOn: inDays(1) }),
+		// Three days left with three to go: one a day still keeps up.
+		entry("mine", { id: "on-pace", label: "On pace", cadenceTarget: 3, progress: 0, dueOn: inDays(2) }),
+	]);
+	const rows = Array.from(container.querySelectorAll("li"));
+	expect(rows[0]?.querySelector(".text-amber-700")?.textContent).toBe("Due tomorrow");
+	expect(rows[1]?.querySelector(".text-amber-700")).toBeNull();
+});
+
 test("completion toasts offer Undo, which reverts the new log once", async () => {
 	await renderBoard([entry("mine")]);
 	await act(async () => mockCompletionOptions.onSuccess({ entry: { id: "log-1", status: "APPROVED" } }));

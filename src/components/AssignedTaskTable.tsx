@@ -175,14 +175,17 @@ export const AssignedTaskTable = ({
 			className: "gap-1.5 whitespace-nowrap",
 		});
 		if (entry.dueOn) {
-			// Judge "today" with the same clock and zone as the text, so the colour never disagrees with the word.
-			const isDueToday =
-				getTimeZoneDayNumber(new Date(entry.dueOn), householdTimeZone) <=
-				getTimeZoneDayNumber(new Date(), householdTimeZone);
+			// Judge days with the same clock and zone as the text, so the colour never disagrees with the word.
+			// Days left counts today; amber once it is the due day, or once keeping up needs more than one a day.
+			const daysLeft =
+				getTimeZoneDayNumber(new Date(entry.dueOn), householdTimeZone) -
+				getTimeZoneDayNumber(new Date(), householdTimeZone) +
+				1;
+			const isPressing = daysLeft <= 1 || target - entry.progress > daysLeft;
 			facts.push({
 				key: "due",
 				content: t("Due {{when}}", { when: formatWhen(entry.dueOn) }),
-				className: cn("whitespace-nowrap", isDueToday && "font-medium text-amber-700 dark:text-amber-400"),
+				className: cn("whitespace-nowrap", isPressing && "font-medium text-amber-700 dark:text-amber-400"),
 			});
 		} else if (entry.nextResetAt) {
 			facts.push({ key: "reset", content: t("Resets {{when}}", { when: formatWhen(entry.nextResetAt) }) });
