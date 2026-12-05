@@ -200,7 +200,7 @@ export const AssignedTaskTable = ({
 	};
 
 	// Spans only: the available card is a button, which allows phrasing content alone.
-	const renderContent = (entry: AssignedTaskEntry, factsId: string) => (
+	const renderContent = (entry: AssignedTaskEntry, factsId: string, pointsId: string) => (
 		<>
 			<span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">
 				<PresetIconGlyph iconKey={entry.iconKey} className="h-5 w-5 text-foreground" />
@@ -234,7 +234,9 @@ export const AssignedTaskTable = ({
 			</span>
 			<span className="shrink-0 text-sm font-semibold tabular-nums">
 				<span aria-hidden="true">{t("+{{points}}", { points: entry.points })}</span>
-				<span className="sr-only">{t("{{count}} points", { count: entry.points })}</span>
+				<span id={pointsId} className="sr-only">
+					{t("{{count}} points", { count: entry.points })}
+				</span>
 			</span>
 		</>
 	);
@@ -246,6 +248,8 @@ export const AssignedTaskTable = ({
 		<ul className="space-y-2">
 			{groupEntries.map((entry) => {
 				const factsId = `todo-facts-${entry.id}`;
+				// aria-label replaces the card's text, so the points join the facts as its description.
+				const pointsId = `todo-points-${entry.id}`;
 				return (
 					<li key={entry.id}>
 						{entry.state === "available" ? (
@@ -254,14 +258,14 @@ export const AssignedTaskTable = ({
 								type="button"
 								disabled={isPending}
 								aria-label={t("Complete {{task}}", { task: entry.label })}
-								aria-describedby={factsId}
+								aria-describedby={`${factsId} ${pointsId}`}
 								onClick={() => handleTap(entry)}
 								className={cn(
 									cardClassName,
 									"group cursor-pointer transition hover:-translate-y-0.5 hover:border-primary/60 hover:bg-accent/30 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0",
 								)}
 							>
-								{renderContent(entry, factsId)}
+								{renderContent(entry, factsId, pointsId)}
 								<span
 									aria-hidden="true"
 									className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-input bg-background text-muted-foreground transition-colors group-hover:border-primary group-hover:text-foreground"
@@ -271,7 +275,7 @@ export const AssignedTaskTable = ({
 							</button>
 						) : (
 							<div className={cardClassName}>
-								{renderContent(entry, factsId)}
+								{renderContent(entry, factsId, pointsId)}
 								<span
 									aria-hidden="true"
 									className="flex h-9 w-9 shrink-0 items-center justify-center text-muted-foreground"

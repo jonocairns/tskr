@@ -244,8 +244,11 @@ test("cards describe themselves with their facts, and pending cards are not butt
 		}),
 	]);
 	const card = button("Complete Bins");
-	const facts = document.getElementById(card.getAttribute("aria-describedby") ?? "");
-	expect(facts?.textContent).toBe("Weekly");
+	const description = (card.getAttribute("aria-describedby") ?? "")
+		.split(" ")
+		.map((id) => document.getElementById(id)?.textContent)
+		.join(", ");
+	expect(description).toBe("Weekly, 3 points");
 	expect(container.querySelectorAll("li button")).toHaveLength(1);
 	expect(container.querySelectorAll("li")[1]?.textContent).toContain("Done by Alex");
 });
