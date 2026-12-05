@@ -18,22 +18,23 @@ import type { WeekViewTimelineEntry } from "@/lib/week-view/buildTimeline";
 const alex = { id: "alex", name: "Alex", email: null };
 const sam = { id: "sam", name: null, email: "sam@example.com" };
 
-const makeEntry = (overrides: Partial<WeekViewTimelineEntry> = {}): WeekViewTimelineEntry => ({
-	id: "log-1",
-	type: "completed",
-	occurredAt: new Date().toISOString(),
-	description: "Vacuum",
-	points: 3,
-	status: "APPROVED",
-	bucket: "QUICK",
-	iconKey: null,
-	assignedTaskId: "task-1",
-	assignedTo: alex,
-	completedBy: alex,
-	...overrides,
-});
+const makeEntry = (overrides: Partial<WeekViewTimelineEntry> = {}) =>
+	({
+		id: "log-1",
+		type: "completed",
+		occurredAt: "2026-01-05T09:30:00.000Z",
+		description: "Vacuum",
+		points: 3,
+		status: "APPROVED",
+		bucket: "QUICK",
+		iconKey: null,
+		assignedTaskId: "task-1",
+		assignedTo: alex,
+		completedBy: alex,
+		...overrides,
+	}) satisfies WeekViewTimelineEntry;
 
-const renderFacts = async (entry: WeekViewTimelineEntry, selectedUserId = "all") => {
+const renderRow = async (entry: WeekViewTimelineEntry, selectedUserId = "all") => {
 	const container = document.createElement("div");
 	document.body.append(container);
 	const root = createRoot(container);
@@ -48,25 +49,27 @@ const renderFacts = async (entry: WeekViewTimelineEntry, selectedUserId = "all")
 			}),
 		),
 	);
-	// Each fact is a span in the row's facts line; the time is left out.
-	const facts = Array.from(container.querySelectorAll("li span.-ml-3 > span")).map((fact) => fact.textContent);
+	const row = container.querySelector("li")?.textContent;
 	await act(async () => root.unmount());
 	container.remove();
-	return facts.filter((fact) => !/^\d{1,2}:\d{2}/.test(fact ?? ""));
+	return row;
 };
 
+// A row reads: name, facts in order (separators are CSS), then "+N" and its screen-reader text.
 test("names the completer once when they did their own task", async () => {
-	expect(await renderFacts(makeEntry())).toEqual(["Alex"]);
+	expect(await renderRow(makeEntry())).toBe("Vacuum09:30Alex+33 points");
 });
 
 test("adds the task's current assignee when someone else completed it", async () => {
-	expect(await renderFacts(makeEntry({ completedBy: sam }))).toEqual(["sam@example.com", "Assigned to Alex"]);
+	expect(await renderRow(makeEntry({ completedBy: sam }))).toBe("Vacuum09:30sam@example.comAssigned to Alex+33 points");
 	// With a member selected, every row is theirs, so only the assignee is named.
-	expect(await renderFacts(makeEntry({ completedBy: sam }), "sam")).toEqual(["Assigned to Alex"]);
+	expect(await renderRow(makeEntry({ completedBy: sam }), "sam")).toBe("Vacuum09:30Assigned to Alex+33 points");
 });
 
-test("marks Open tasks and Quick logs, and awaiting approval first", async () => {
-	expect(await renderFacts(makeEntry({ assignedTo: null }))).toEqual(["Alex", "Open"]);
-	expect(await renderFacts(makeEntry({ assignedTo: null, assignedTaskId: null }))).toEqual(["Alex", "Quick log"]);
-	expect(await renderFacts(makeEntry({ status: "PENDING" }), "alex")).toEqual(["Awaiting approval"]);
+test("marks Open tasks and Quick logs, and puts awaiting approval first", async () => {
+	expect(await renderRow(makeEntry({ assignedTo: null }))).toBe("Vacuum09:30AlexOpen+33 points");
+	expect(await renderRow(makeEntry({ assignedTo: null, assignedTaskId: null }))).toBe(
+		"Vacuum09:30AlexQuick log+33 points",
+	);
+	expect(await renderRow(makeEntry({ status: "PENDING" }), "alex")).toBe("VacuumAwaiting approval09:30+33 points");
 });

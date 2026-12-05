@@ -67,7 +67,9 @@ type AssignedTaskRow = {
 
 type Draft = Pick<AssignedTaskRow, "assigneeId" | "isRecurring" | "cadenceIntervalMinutes" | "cadenceTarget">;
 
-const pickDraft = (task: AssignedTaskRow): Draft => ({
+type EditingState = { id: string; baseline: Draft; draft: Draft; confirmingDiscard: boolean };
+
+const pickDraft = (task: AssignedTaskRow) => ({
 	assigneeId: task.assigneeId,
 	isRecurring: task.isRecurring,
 	cadenceIntervalMinutes: task.cadenceIntervalMinutes,
@@ -110,8 +112,8 @@ export const AssignedTasksManager = ({
 	const [tasks, setTasks] = useState(initialTasks);
 	// The sheet edits one task at a time; its draft lives here, so server refreshes never reset it. The baseline is
 	// the task as the sheet opened, so a refresh that changes the task doesn't make an untouched draft look edited.
-	const [editing, setEditing] = useState<{ id: string; baseline: Draft; draft: Draft } | null>(null);
-	const [discardOpen, setDiscardOpen] = useState(false);
+	// The discard prompt belongs to the open sheet, so closing the sheet always closes it too.
+	const [editing, setEditing] = useState<EditingState | null>(null);
 	// Where focus goes once the sheet closes: the edited card (which may have moved group), a neighbour after a
 	// removal, or the heading when nothing is left.
 	const focusAfterCloseRef = useRef<string | null>(null);
@@ -181,14 +183,10 @@ export const AssignedTasksManager = ({
 	const editingTask = editing ? tasks.find((task) => task.id === editing.id) : undefined;
 	const draft = editing?.draft;
 	const isDirty = Boolean(editing && editingTask && isDraftChanged(editing.draft, editing.baseline));
-	// Mutation callbacks outlive the render that started them, so they read the open sheet from here.
-	const editingIdRef = useRef<string | null>(null);
-	editingIdRef.current = editing?.id ?? null;
 
-	const closeEditor = () => {
-		setDiscardOpen(false);
-		setEditing(null);
-	};
+	const closeEditor = () => setEditing(null);
+	const setConfirmingDiscard = (confirmingDiscard: boolean) =>
+		setEditing((current) => current && { ...current, confirmingDiscard });
 
 	const updateMutation = trpc.assignedTasks.update.useMutation({
 		onSuccess: (result, variables) => {
@@ -212,9 +210,7 @@ export const AssignedTasksManager = ({
 			toast({ title: t("{{task}} saved.", { task: label }) });
 			setSavedFlashId(variables.id);
 			// Only the sheet that was saved closes; another task's draft is left alone.
-			if (editingIdRef.current === variables.id) {
-				closeEditor();
-			}
+			setEditing((current) => (current?.id === variables.id ? null : current));
 			router.refresh();
 		},
 		onError: (error) => {
@@ -257,7 +253,7 @@ export const AssignedTasksManager = ({
 	const openEditor = (task: AssignedTaskRow) => {
 		focusAfterCloseRef.current = task.id;
 		const baseline = pickDraft(task);
-		setEditing({ id: task.id, baseline, draft: baseline });
+		setEditing({ id: task.id, baseline, draft: baseline, confirmingDiscard: false });
 	};
 	// Escape, the scrim, the close button and Cancel all come here, so an edited draft is never lost silently. The
 	// sheet stays open while saving, so the save's result always lands on the sheet that made it.
@@ -267,7 +263,7 @@ export const AssignedTasksManager = ({
 		}
 		if (isDirty) {
 			sheetFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-			setDiscardOpen(true);
+			setConfirmingDiscard(true);
 		} else {
 			closeEditor();
 		}
@@ -609,7 +605,7 @@ export const AssignedTasksManager = ({
 					</DialogContent>
 				) : null}
 			</Dialog>
-			<AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}>
+			<AlertDialog open={editing?.confirmingDiscard ?? false} onOpenChange={setConfirmingDiscard}>
 				<AlertDialogContent
 					onCloseAutoFocus={(event) => {
 						// The prompt has no trigger, so focus is placed by hand: back into the sheet, or after the sheet.
