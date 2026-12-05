@@ -8,7 +8,6 @@ const makePreset = (overrides: Partial<PresetRecord> = {}): PresetRecord => ({
 	bucket: "QUICK",
 	templateKey: null,
 	iconKey: null,
-	color: null,
 	isShared: false,
 	sortOrder: 0,
 	createdById: "user-1",

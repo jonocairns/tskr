@@ -6,7 +6,6 @@ import { z } from "zod";
 import {
 	presetApprovalOverrideSchema,
 	presetBucketSchema,
-	presetColorSchema,
 	presetIconKeySchema,
 	presetLabelSchema,
 } from "@/lib/presetInput";
@@ -34,7 +33,6 @@ const createAssignedTaskWithPresetSchema = assignmentFieldsSchema.extend({
 		label: presetLabelSchema,
 		bucket: presetBucketSchema,
 		iconKey: presetIconKeySchema,
-		color: presetColorSchema,
 		approvalOverride: presetApprovalOverrideSchema,
 	}),
 });
@@ -148,7 +146,6 @@ export const assignedTasksRouter = router({
 					label: presetInput.label,
 					bucket: presetInput.bucket,
 					iconKey: presetInput.iconKey,
-					color: presetInput.color,
 					approvalOverride: presetInput.approvalOverride,
 					isShared: true,
 				});

@@ -143,7 +143,6 @@ export const TaskActionsProvider = ({
 		bucket: task.bucket,
 		templateKey: task.templateKey,
 		iconKey: task.iconKey,
-		color: task.color,
 		isShared: task.isShared,
 		sortOrder: task.sortOrder,
 	}));

@@ -1,9 +1,8 @@
 import { PencilIcon, Trash2Icon } from "lucide-react";
 import type { SyntheticEvent } from "react";
-import { PresetColorPicker } from "@/components/task-actions/PresetColorPicker";
-import { PresetColorTile } from "@/components/task-actions/PresetColorTile";
 import { PresetDeleteDialog } from "@/components/task-actions/PresetDeleteDialog";
 import { PresetIconPicker } from "@/components/task-actions/PresetIconPicker";
+import { PresetIconGlyph } from "@/components/task-actions/presetIcons";
 import type { PresetSummary } from "@/components/task-actions/types";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -12,7 +11,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useTranslation } from "@/lib/i18nClient";
 import type { DurationKey } from "@/lib/points";
 import { DURATION_BUCKETS } from "@/lib/points";
-import type { PresetColorKey } from "@/lib/presetColors";
 import type { PresetIconKey } from "@/lib/presetIcons";
 
 type Props = {
@@ -30,8 +28,6 @@ type Props = {
 	onEditIsSharedChange: (value: boolean) => void;
 	editIconKey: PresetIconKey | null;
 	onEditIconKeyChange: (value: PresetIconKey | null) => void;
-	editColor: PresetColorKey | null;
-	onEditColorChange: (value: PresetColorKey | null) => void;
 	canUpdatePreset: boolean;
 	onUpdatePreset: (event: SyntheticEvent<HTMLFormElement>, presetId: string) => void;
 	onCancelEdit: () => void;
@@ -58,8 +54,6 @@ export function PresetListItem({
 	onEditIsSharedChange,
 	editIconKey,
 	onEditIconKeyChange,
-	editColor,
-	onEditColorChange,
 	canUpdatePreset,
 	onUpdatePreset,
 	onCancelEdit,
@@ -109,20 +103,6 @@ export function PresetListItem({
 						value={editIconKey}
 						onChange={onEditIconKeyChange}
 						disabled={disabled}
-						presetId={preset.id}
-						color={editColor}
-					/>
-				</div>
-				<div className="space-y-2">
-					<p id={`preset-color-${preset.id}`} className="text-sm font-medium">
-						{t("Color")}
-					</p>
-					<PresetColorPicker
-						value={editColor}
-						onChange={onEditColorChange}
-						presetId={preset.id}
-						disabled={disabled}
-						labelledBy={`preset-color-${preset.id}`}
 					/>
 				</div>
 				{canManagePresets ? (
@@ -180,7 +160,7 @@ export function PresetListItem({
 		<div className="flex items-center justify-between gap-3 rounded-lg border p-3">
 			<div className="space-y-1">
 				<div className="flex items-center gap-2">
-					<PresetColorTile id={preset.id} iconKey={preset.iconKey} color={preset.color} size="sm" />
+					<PresetIconGlyph iconKey={preset.iconKey} className="h-4 w-4 text-muted-foreground" />
 					<p className="text-sm font-medium">{displayLabel}</p>
 					{!preset.isShared ? (
 						<span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">Personal</span>

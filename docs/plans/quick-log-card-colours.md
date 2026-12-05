@@ -1,5 +1,9 @@
 # Quick log cards: compact layout and task colours
 
+> **Decision, 5 December 2026: task colours were dropped.** Only the compact layout shipped (requirement 4, plus the raised background). Icon tiles use one neutral tint (`bg-muted`, glyph in the foreground colour).
+>
+> Why: households have 20 to 30 tasks, and people can only tell about 10 to 12 hues apart as small tiles. So colour can't identify a task. The icon and name already do that. Hashed colours repeat and look like groups that don't exist, and choosing a colour for every task is tedious. If Quick log needs grouping, design task groups (a name plus a colour, perhaps with section headings or a filter) as their own feature. Requirements 1–3 and 5 below are kept for that discussion and were not built.
+
 ## Why
 
 In dark mode the Quick log cards are hard to read. Every card is the same grey, and the level pill (Tiny, Heavy and so on) repeats the points and the duration, because all three come from one `bucket`. A first fix gave the cards a raised background (see "Already done"). Each card still looks the same, though, and the pill adds clutter.

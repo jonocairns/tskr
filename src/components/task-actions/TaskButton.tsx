@@ -1,12 +1,11 @@
 import { PencilIcon, Trash2Icon } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { useMemo } from "react";
-import { PresetColorTile } from "@/components/task-actions/PresetColorTile";
 import { PresetDeleteDialog } from "@/components/task-actions/PresetDeleteDialog";
+import { PresetIconGlyph } from "@/components/task-actions/presetIcons";
 import { Button } from "@/components/ui/Button";
 import { useTranslation } from "@/lib/i18nClient";
 import { type DurationKey, getLocalizedDurationBuckets } from "@/lib/points";
-import type { PresetColorKey } from "@/lib/presetColors";
 import type { PresetIconKey } from "@/lib/presetIcons";
 import { cn } from "@/lib/utils";
 
@@ -15,7 +14,6 @@ type TaskButtonProps = {
 	label: string;
 	bucket: DurationKey;
 	iconKey: PresetIconKey | null;
-	color: PresetColorKey | null;
 	disabled?: boolean;
 	onClick: (taskId: string) => void;
 	isEditMode?: boolean;
@@ -29,7 +27,6 @@ export const TaskButton = ({
 	label,
 	bucket,
 	iconKey,
-	color,
 	disabled,
 	onClick,
 	isEditMode = false,
@@ -79,7 +76,9 @@ export const TaskButton = ({
 				disabled ? "opacity-50" : null,
 			)}
 		>
-			<PresetColorTile id={id} iconKey={iconKey} color={color} />
+			<span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+				<PresetIconGlyph iconKey={iconKey} className="h-5 w-5 text-foreground" />
+			</span>
 			<span className="min-w-0 flex-1 truncate font-semibold">{label}</span>
 			{isEditMode ? (
 				<div className="flex shrink-0 items-center overflow-hidden rounded-lg border border-border/70">

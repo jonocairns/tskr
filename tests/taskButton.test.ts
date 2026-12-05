@@ -31,7 +31,6 @@ const renderButton = async (props: Partial<Parameters<typeof TaskButton>[0]> = {
 				label: "Bins",
 				bucket: bucket.key,
 				iconKey: null,
-				color: "teal",
 				onClick: jest.fn(),
 				...props,
 			}),
@@ -48,7 +47,6 @@ test("the card shows +N points with no level badge or duration line", async () =
 	expect(container.textContent).not.toContain(bucket.label);
 	expect(container.textContent).not.toContain("pts");
 	expect(card?.getAttribute("aria-label")).toBe(`Log Bins, ${bucket.points} points`);
-	expect(container.querySelector(".bg-task-teal-tile")).not.toBeNull();
 	await unmount();
 });
 

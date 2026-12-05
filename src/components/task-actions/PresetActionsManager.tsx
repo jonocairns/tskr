@@ -11,7 +11,6 @@ import { usePresetMutations } from "@/hooks/usePresetMutations";
 import { useToast } from "@/hooks/useToast";
 import { useTranslation } from "@/lib/i18nClient";
 import { DURATION_BUCKETS, type DurationKey } from "@/lib/points";
-import type { PresetColorKey } from "@/lib/presetColors";
 import type { PresetIconKey } from "@/lib/presetIcons";
 
 type PresetActionsManagerProps = {
@@ -92,7 +91,6 @@ export const PresetActionsManager = ({ showListHeader = true }: PresetActionsMan
 		isShared: boolean,
 		approvalOverride?: "REQUIRE" | "SKIP" | null,
 		iconKey?: PresetIconKey | null,
-		color?: PresetColorKey | null,
 	) => {
 		if (appliedTemplateKeys.has(template.key)) {
 			return false;
@@ -107,7 +105,6 @@ export const PresetActionsManager = ({ showListHeader = true }: PresetActionsMan
 				isShared,
 				approvalOverride,
 				iconKey,
-				color,
 			}),
 		);
 		if (success) {
@@ -126,7 +123,6 @@ export const PresetActionsManager = ({ showListHeader = true }: PresetActionsMan
 		isShared: boolean,
 		approvalOverride?: "REQUIRE" | "SKIP" | null,
 		iconKey?: PresetIconKey | null,
-		color?: PresetColorKey | null,
 	): Promise<boolean> => {
 		if (label.trim().length < 2) {
 			return false;
@@ -140,7 +136,6 @@ export const PresetActionsManager = ({ showListHeader = true }: PresetActionsMan
 				isShared,
 				approvalOverride,
 				iconKey,
-				color,
 			}),
 		);
 	};
@@ -152,7 +147,6 @@ export const PresetActionsManager = ({ showListHeader = true }: PresetActionsMan
 		isShared: boolean,
 		approvalOverride?: "REQUIRE" | "SKIP" | null,
 		iconKey?: PresetIconKey | null,
-		color?: PresetColorKey | null,
 	): Promise<boolean> => {
 		if (label.trim().length < 2) {
 			return false;
@@ -167,7 +161,6 @@ export const PresetActionsManager = ({ showListHeader = true }: PresetActionsMan
 				isShared,
 				approvalOverride,
 				iconKey,
-				color,
 			}),
 		);
 	};

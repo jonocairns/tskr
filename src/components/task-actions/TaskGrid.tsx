@@ -55,7 +55,6 @@ export const TaskGrid = ({
 								label={task.label}
 								bucket={task.bucket}
 								iconKey={task.iconKey}
-								color={task.color}
 								disabled={disabled}
 								onClick={onTaskClick}
 								isEditMode={isEditMode}

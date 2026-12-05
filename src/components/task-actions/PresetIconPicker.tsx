@@ -2,7 +2,6 @@
 
 import { CheckIcon, ChevronDownIcon, ChevronsUpDownIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { PresetColorTile } from "@/components/task-actions/PresetColorTile";
 import {
 	getPresetIconLabel,
 	PRESET_ICON_OPTIONS,
@@ -26,9 +25,6 @@ type PresetIconPickerProps = {
 	// A square, icon-only trigger for placing beside a name field.
 	compact?: boolean;
 	"aria-label"?: string;
-	// When set, the full trigger previews the icon on its task colour tile; omit both to keep a bare glyph.
-	presetId?: string;
-	color?: string | null;
 };
 
 const ROW_HEIGHT = 36;
@@ -46,10 +42,7 @@ export const PresetIconPicker = ({
 	noResultsLabel = "No icon found.",
 	compact = false,
 	"aria-label": ariaLabel,
-	presetId,
-	color,
 }: PresetIconPickerProps) => {
-	const showColorTile = presetId !== undefined || color !== undefined;
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	const [scrollTop, setScrollTop] = useState(0);
@@ -141,11 +134,7 @@ export const PresetIconPicker = ({
 					) : (
 						<>
 							<span className="flex min-w-0 items-center gap-2">
-								{showColorTile ? (
-									<PresetColorTile id={presetId} iconKey={value} color={color ?? null} size="sm" className="-ml-1.5" />
-								) : (
-									<PresetIconGlyph iconKey={value} className="h-4 w-4 shrink-0 text-muted-foreground" />
-								)}
+								<PresetIconGlyph iconKey={value} className="h-4 w-4 shrink-0 text-muted-foreground" />
 								<span className="truncate">{triggerLabel}</span>
 							</span>
 							<ChevronsUpDownIcon className="ml-2 h-4 w-4 shrink-0 opacity-50" />

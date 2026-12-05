@@ -57,7 +57,6 @@ export const getTasksManageData = async ({
 				bucket: true,
 				templateKey: true,
 				iconKey: true,
-				color: true,
 				isShared: true,
 				createdById: true,
 				approvalOverride: true,

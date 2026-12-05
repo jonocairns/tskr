@@ -137,7 +137,6 @@ export async function getDashboardData(userId: string, householdId: string) {
 				bucket: true,
 				templateKey: true,
 				iconKey: true,
-				color: true,
 				isShared: true,
 				createdById: true,
 				approvalOverride: true,

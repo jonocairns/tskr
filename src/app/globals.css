@@ -32,24 +32,6 @@
 	--color-chart-4: hsl(43 74% 66%);
 	--color-chart-5: hsl(27 87% 67%);
 
-	/* Quick log task colours: tile is the 500 hue at 15% alpha; glyph is 600 (700 for the paler sky, teal and cyan) for at least 3:1 on its tile. */
-	--color-task-sky-tile: oklch(68.5% 0.169 237.323 / 0.15);
-	--color-task-sky-glyph: oklch(50% 0.134 242.749);
-	--color-task-blue-tile: oklch(62.3% 0.214 259.815 / 0.15);
-	--color-task-blue-glyph: oklch(54.6% 0.245 262.881);
-	--color-task-indigo-tile: oklch(58.5% 0.233 277.117 / 0.15);
-	--color-task-indigo-glyph: oklch(51.1% 0.262 276.966);
-	--color-task-violet-tile: oklch(60.6% 0.25 292.717 / 0.15);
-	--color-task-violet-glyph: oklch(54.1% 0.281 293.009);
-	--color-task-purple-tile: oklch(62.7% 0.265 303.9 / 0.15);
-	--color-task-purple-glyph: oklch(55.8% 0.288 302.321);
-	--color-task-fuchsia-tile: oklch(66.7% 0.295 322.15 / 0.15);
-	--color-task-fuchsia-glyph: oklch(59.1% 0.293 322.896);
-	--color-task-teal-tile: oklch(70.4% 0.14 182.503 / 0.15);
-	--color-task-teal-glyph: oklch(51.1% 0.096 186.391);
-	--color-task-cyan-tile: oklch(71.5% 0.143 215.221 / 0.15);
-	--color-task-cyan-glyph: oklch(52% 0.105 223.128);
-
 	--radius-lg: 0.75rem;
 	--radius-md: calc(0.75rem - 2px);
 	--radius-sm: calc(0.75rem - 4px);
@@ -89,24 +71,6 @@
 		--color-chart-3: hsl(30 80% 55%);
 		--color-chart-4: hsl(280 65% 60%);
 		--color-chart-5: hsl(340 75% 55%);
-
-		/* Tile at 22% alpha, glyph at 400. */
-		--color-task-sky-tile: oklch(68.5% 0.169 237.323 / 0.22);
-		--color-task-sky-glyph: oklch(74.6% 0.16 232.661);
-		--color-task-blue-tile: oklch(62.3% 0.214 259.815 / 0.22);
-		--color-task-blue-glyph: oklch(70.7% 0.165 254.624);
-		--color-task-indigo-tile: oklch(58.5% 0.233 277.117 / 0.22);
-		--color-task-indigo-glyph: oklch(67.3% 0.182 276.935);
-		--color-task-violet-tile: oklch(60.6% 0.25 292.717 / 0.22);
-		--color-task-violet-glyph: oklch(70.2% 0.183 293.541);
-		--color-task-purple-tile: oklch(62.7% 0.265 303.9 / 0.22);
-		--color-task-purple-glyph: oklch(71.4% 0.203 305.504);
-		--color-task-fuchsia-tile: oklch(66.7% 0.295 322.15 / 0.22);
-		--color-task-fuchsia-glyph: oklch(74% 0.238 322.16);
-		--color-task-teal-tile: oklch(70.4% 0.14 182.503 / 0.22);
-		--color-task-teal-glyph: oklch(77.7% 0.152 181.912);
-		--color-task-cyan-tile: oklch(71.5% 0.143 215.221 / 0.22);
-		--color-task-cyan-glyph: oklch(78.9% 0.154 211.53);
 	}
 
 	* {
