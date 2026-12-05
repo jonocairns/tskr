@@ -188,13 +188,14 @@ export const AssignedTaskTable = ({
 							<span aria-hidden="true">{t("+{{points}}", { points: entry.points })}</span>
 							<span className="sr-only">{t("{{count}} points", { count: entry.points })}</span>
 						</span>
-						<div className="flex w-11 shrink-0 justify-end sm:w-[6.75rem]">
+						<div className="flex w-10 shrink-0 justify-end sm:w-[6.75rem]">
 							{entry.state === "available" ? (
+								// On phones the button is a 44px tap area around a 36px square that matches the icon tile.
 								<Button
 									type="button"
 									variant="outline"
 									disabled={isPending}
-									className="h-11 w-11 px-0 sm:h-8 sm:w-auto sm:px-3 sm:text-xs"
+									className="group -mr-1 h-11 w-11 border-0 bg-transparent px-0 shadow-none hover:bg-transparent sm:mr-0 sm:h-8 sm:w-auto sm:border sm:bg-background sm:px-3 sm:text-xs sm:shadow-sm sm:hover:bg-accent"
 									aria-label={t("Complete {{task}}", { task: entry.label })}
 									onClick={() => {
 										if (entry.assignedToOther) {
@@ -205,7 +206,9 @@ export const AssignedTaskTable = ({
 										}
 									}}
 								>
-									<CheckIcon className="h-4 w-4" />
+									<span className="flex h-9 w-9 items-center justify-center rounded-lg border border-input bg-background shadow-sm transition-colors group-hover:bg-accent sm:contents">
+										<CheckIcon className="h-4 w-4" />
+									</span>
 									<span className="hidden sm:inline">{t("Complete")}</span>
 								</Button>
 							) : null}
