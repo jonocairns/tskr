@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.0](https://github.com/jonocairns/tskr/compare/1.13.0...1.14.0) (2026-12-05)
+
+
+### Features
+
+* **tasks:** compact To do cards you tap to complete ([#234](https://github.com/jonocairns/tskr/issues/234)) ([51413bc](https://github.com/jonocairns/tskr/commit/51413bc583cc97ce4cf6841983e46c2f10fc6f52))
+
 ## [1.13.0](https://github.com/jonocairns/tskr/compare/1.12.1...1.13.0) (2026-12-05)
 
 
