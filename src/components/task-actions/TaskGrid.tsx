@@ -34,22 +34,17 @@ export const TaskGrid = ({
 
 	return (
 		<div>
-			<div className="grid auto-rows-fr gap-3 sm:grid-cols-2 xl:grid-cols-3">
+			<div className="grid auto-rows-fr grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
 				<Button
 					variant="outline"
-					className="group flex min-h-20 w-full flex-col items-start justify-start gap-1 rounded-xl border-dashed border-primary/40 bg-gradient-to-br from-primary/10 via-background to-background px-3 py-3 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary hover:from-primary/15 hover:shadow-md"
+					className="group flex h-auto min-h-14 w-full items-center justify-start gap-3 rounded-xl border-dashed border-primary/40 bg-gradient-to-br from-primary/10 via-background to-background px-3 py-2.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary hover:from-primary/15 hover:shadow-md"
 					onClick={onOneOffClick}
 					disabled={disabled}
 				>
-					<div className="flex items-center gap-2">
-						<div className="rounded-md bg-white p-1.5 transition-colors group-hover:bg-white/90">
-							<PlusIcon className="h-4 w-4 text-black" />
-						</div>
-						<span className="font-semibold">{isEditMode ? t("Add to quick log") : t("Log one-off task")}</span>
-					</div>
-					<span className="text-xs font-medium leading-tight text-muted-foreground">
-						{isEditMode ? t("Open task form") : t("Log something not in your saved tasks")}
+					<span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white transition-colors group-hover:bg-white/90">
+						<PlusIcon className="h-5 w-5 text-black" />
 					</span>
+					<span className="truncate font-semibold">{isEditMode ? t("Add to quick log") : t("Log one-off task")}</span>
 				</Button>
 				{hasNoSavedTasks || hasNoMatchingTasks
 					? null

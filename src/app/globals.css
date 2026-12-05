@@ -24,6 +24,8 @@
 	--color-popover-foreground: hsl(220 25% 12%);
 	--color-card: hsl(46 33% 97%);
 	--color-card-foreground: hsl(220 25% 12%);
+	--color-raised: hsl(0 0% 100%);
+	--color-raised-border: hsl(35 14% 80%);
 	--color-chart-1: hsl(12 76% 61%);
 	--color-chart-2: hsl(173 58% 39%);
 	--color-chart-3: hsl(197 37% 24%);
@@ -47,6 +49,8 @@
 		--color-foreground: hsl(0 0% 98%);
 		--color-card: hsl(240 10% 3.9%);
 		--color-card-foreground: hsl(0 0% 98%);
+		--color-raised: hsl(240 5% 9.5%);
+		--color-raised-border: hsl(240 4% 20%);
 		--color-popover: hsl(240 10% 3.9%);
 		--color-popover-foreground: hsl(0 0% 98%);
 		--color-primary: hsl(0 0% 98%);

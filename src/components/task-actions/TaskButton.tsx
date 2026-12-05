@@ -3,7 +3,6 @@ import type { KeyboardEvent } from "react";
 import { useMemo } from "react";
 import { PresetDeleteDialog } from "@/components/task-actions/PresetDeleteDialog";
 import { PresetIconGlyph } from "@/components/task-actions/presetIcons";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { useTranslation } from "@/lib/i18nClient";
 import { type DurationKey, getLocalizedDurationBuckets } from "@/lib/points";
@@ -37,14 +36,10 @@ export const TaskButton = ({
 }: TaskButtonProps) => {
 	const { t } = useTranslation();
 	const durationBuckets = useMemo(() => getLocalizedDurationBuckets(t), [t]);
-	const bucketInfo = durationBuckets.find((b) => b.key === bucket);
+	const points = durationBuckets.find((b) => b.key === bucket)?.points ?? 0;
 	const isTileInteractive = !isEditMode;
-	const metaText = t("{{points}} pts · {{window}}", {
-		points: bucketInfo?.points ?? 0,
-		window: bucketInfo?.window ?? "",
-	});
 	const rootClassName =
-		"group flex min-h-20 w-full flex-col items-start justify-start gap-1 rounded-xl border border-border/70 bg-background/60 px-3 py-3 text-left shadow-sm transition hover:border-primary/60 hover:bg-accent/30 hover:shadow-md";
+		"group flex min-h-14 w-full items-center gap-3 rounded-xl border border-raised-border bg-raised px-3 text-left shadow-sm transition hover:border-primary/60 hover:bg-accent/30 hover:shadow-md";
 	const handleTileActivate = () => {
 		if (!isTileInteractive || disabled) {
 			return;
@@ -66,71 +61,58 @@ export const TaskButton = ({
 				role: "button" as const,
 				tabIndex: disabled ? -1 : 0,
 				"aria-disabled": disabled,
+				"aria-label": t("Log {{task}}, {{count}} points", { task: label, count: points }),
 				onClick: handleTileActivate,
 				onKeyDown: handleTileKeyDown,
 			}
 		: {};
-	const tileBody = (
-		<div className="flex w-full items-start gap-2">
-			<div className="min-w-0 flex-1 space-y-1">
-				<div className="flex items-center gap-2 overflow-hidden">
-					<div className="rounded-md bg-muted/60 p-1.5 transition-colors group-hover:bg-muted">
-						<PresetIconGlyph iconKey={iconKey} className="h-4 w-4 text-muted-foreground" />
-					</div>
-					<span className="truncate font-semibold">{label}</span>
-				</div>
-				<span className="block text-xs font-medium leading-tight text-muted-foreground">{metaText}</span>
-			</div>
-			<div className={cn("flex w-[5.75rem] shrink-0 items-center justify-center", isEditMode ? "self-center" : null)}>
-				{isEditMode ? (
-					<div className="flex w-full items-center justify-center overflow-hidden rounded-lg border border-border/70">
-						<Button
-							type="button"
-							variant="ghost"
-							size="icon"
-							onClick={() => onEdit?.(id)}
-							disabled={disabled}
-							aria-label={t("Edit task")}
-							className="h-12 w-12 rounded-none border-0 bg-background/70"
-						>
-							<PencilIcon className="h-7 w-7" />
-						</Button>
-						{canDelete ? (
-							<PresetDeleteDialog presetId={id} label={label} onDelete={() => onDelete?.(id)}>
-								<Button
-									type="button"
-									variant="ghost"
-									size="icon"
-									disabled={disabled}
-									aria-label={t("Delete task")}
-									className="h-12 w-12 rounded-none border-0 border-l border-border/70 bg-destructive/5"
-								>
-									<Trash2Icon className="h-7 w-7 text-destructive" />
-								</Button>
-							</PresetDeleteDialog>
-						) : null}
-					</div>
-				) : (
-					<div className="flex w-full items-center justify-end gap-1">
-						<Badge variant="secondary" className="font-semibold">
-							{bucketInfo?.label}
-						</Badge>
-					</div>
-				)}
-			</div>
-		</div>
-	);
 
 	return (
 		<div
 			{...interactiveProps}
 			className={cn(
 				rootClassName,
-				isTileInteractive ? "cursor-pointer hover:-translate-y-0.5 text-sm font-medium" : "text-sm",
+				isTileInteractive ? "cursor-pointer py-2.5 hover:-translate-y-0.5 text-sm font-medium" : "py-1.5 text-sm",
 				disabled ? "opacity-50" : null,
 			)}
 		>
-			{tileBody}
+			<span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+				<PresetIconGlyph iconKey={iconKey} className="h-5 w-5 text-foreground" />
+			</span>
+			<span className="min-w-0 flex-1 truncate font-semibold">{label}</span>
+			{isEditMode ? (
+				<div className="flex shrink-0 items-center overflow-hidden rounded-lg border border-border/70">
+					<Button
+						type="button"
+						variant="ghost"
+						size="icon"
+						onClick={() => onEdit?.(id)}
+						disabled={disabled}
+						aria-label={t("Edit task")}
+						className="h-11 w-11 rounded-none border-0 bg-background/70"
+					>
+						<PencilIcon className="h-5 w-5" />
+					</Button>
+					{canDelete ? (
+						<PresetDeleteDialog presetId={id} label={label} onDelete={() => onDelete?.(id)}>
+							<Button
+								type="button"
+								variant="ghost"
+								size="icon"
+								disabled={disabled}
+								aria-label={t("Delete task")}
+								className="h-11 w-11 rounded-none border-0 border-l border-border/70 bg-destructive/5"
+							>
+								<Trash2Icon className="h-5 w-5 text-destructive" />
+							</Button>
+						</PresetDeleteDialog>
+					) : null}
+				</div>
+			) : (
+				<span aria-hidden="true" className="shrink-0 font-semibold tabular-nums text-foreground">
+					{t("+{{points}}", { points })}
+				</span>
+			)}
 		</div>
 	);
 };
