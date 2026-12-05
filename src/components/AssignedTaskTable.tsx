@@ -79,6 +79,8 @@ export const AssignedTaskTable = ({
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const formatWhen = useRelativeWhen({ timeZone, dateFormat, timeFormat });
 	const householdTimeZone = resolveTimeZone(timeZone);
+	// One clock read per render: the "Due" text and its amber must agree even across midnight.
+	const now = new Date();
 
 	const utils = trpc.useUtils();
 
@@ -142,7 +144,7 @@ export const AssignedTaskTable = ({
 
 	const isPending = completeMutation.isPending;
 
-	const getFacts = (entry: AssignedTaskEntry) => {
+	const getFacts = (entry: AssignedTaskEntry, now: Date) => {
 		const facts: Array<{ key: string; content: ReactNode; className?: string }> = [];
 		if (entry.state === "awaitingApproval") {
 			facts.push({
@@ -179,16 +181,16 @@ export const AssignedTaskTable = ({
 			// Days left counts today; amber once it is the due day, or once keeping up needs more than one a day.
 			const daysLeft =
 				getTimeZoneDayNumber(new Date(entry.dueOn), householdTimeZone) -
-				getTimeZoneDayNumber(new Date(), householdTimeZone) +
+				getTimeZoneDayNumber(now, householdTimeZone) +
 				1;
 			const isPressing = daysLeft <= 1 || target - entry.progress > daysLeft;
 			facts.push({
 				key: "due",
-				content: t("Due {{when}}", { when: formatWhen(entry.dueOn) }),
+				content: t("Due {{when}}", { when: formatWhen(entry.dueOn, now) }),
 				className: cn("whitespace-nowrap", isPressing && "font-medium text-amber-700 dark:text-amber-400"),
 			});
 		} else if (entry.nextResetAt) {
-			facts.push({ key: "reset", content: t("Resets {{when}}", { when: formatWhen(entry.nextResetAt) }) });
+			facts.push({ key: "reset", content: t("Resets {{when}}", { when: formatWhen(entry.nextResetAt, now) }) });
 		}
 		return facts;
 	};
@@ -220,7 +222,7 @@ export const AssignedTaskTable = ({
 				{/* Each fact carries a leading separator; the negative margin clips the one that starts a line. */}
 				<span className="mt-0.5 block overflow-hidden text-xs font-normal text-muted-foreground">
 					<span id={factsId} className="-ml-3 flex flex-wrap items-center gap-y-0.5">
-						{getFacts(entry).map((fact) => (
+						{getFacts(entry, now).map((fact) => (
 							<span
 								key={fact.key}
 								className={cn(

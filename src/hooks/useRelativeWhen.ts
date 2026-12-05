@@ -22,8 +22,15 @@ export const useRelativeWhen = ({ timeZone, dateFormat, timeFormat }: Options) =
 		setViewerTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone ?? null);
 	}, []);
 
-	return (value: string | Date) => {
-		const { text, hasTime } = formatRelativeWhen(value, { t, timeZone: householdTimeZone, dateFormat, timeFormat });
+	// Pass `now` when other logic on the same row reads the clock, so both agree across midnight.
+	return (value: string | Date, now?: Date) => {
+		const { text, hasTime } = formatRelativeWhen(value, {
+			t,
+			timeZone: householdTimeZone,
+			dateFormat,
+			timeFormat,
+			now,
+		});
 		if (!hasTime || !viewerTimeZone || viewerTimeZone === householdTimeZone) return text;
 		return `${text} ${t("({{city}} time)", { city: getTimeZoneCity(householdTimeZone) })}`;
 	};

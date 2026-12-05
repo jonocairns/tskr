@@ -359,3 +359,26 @@ test("selected member heading keeps completion confirmation relative to the view
 	expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("assigned to Sam");
 	await click("Cancel");
 });
+
+test("the due text and its amber read one clock, even across midnight", async () => {
+	const RealDate = Date;
+	// Every bare clock read flips between the last millisecond of Saturday and the first of Sunday.
+	const reads = [RealDate.parse("2026-12-05T23:59:59.999Z"), RealDate.parse("2026-12-06T00:00:00.000Z")];
+	let calls = 0;
+	class FlippingDate extends RealDate {
+		constructor(...args: [] | [string | number | Date]) {
+			if (args.length === 0) super(reads[calls++ % 2]);
+			else super(args[0]);
+		}
+	}
+	globalThis.Date = FlippingDate as DateConstructor;
+	try {
+		await renderBoard([entry("mine", { label: "Bins", dueOn: "2026-12-06T00:00:00.000Z" })]);
+	} finally {
+		globalThis.Date = RealDate;
+	}
+	const row = container.querySelector("li");
+	const saysToday = row?.textContent?.includes("Due today") ?? false;
+	expect(saysToday || row?.textContent?.includes("Due tomorrow")).toBe(true);
+	expect(Boolean(row?.querySelector(".text-amber-700"))).toBe(saysToday);
+});
