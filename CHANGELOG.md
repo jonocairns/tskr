@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.0](https://github.com/jonocairns/tskr/compare/1.12.1...1.13.0) (2026-12-05)
+
+
+### Features
+
+* **quick-log:** compact one-line task cards ([#232](https://github.com/jonocairns/tskr/issues/232)) ([d4b02d3](https://github.com/jonocairns/tskr/commit/d4b02d344b1089bbc01389046c753de6ac87fb51))
+
 ## [1.12.1](https://github.com/jonocairns/tskr/compare/1.12.0...1.12.1) (2026-12-02)
 
 
