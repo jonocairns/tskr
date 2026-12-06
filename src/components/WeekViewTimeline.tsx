@@ -1,50 +1,24 @@
 "use client";
 
-import { CheckCircle2Icon, Clock3Icon } from "lucide-react";
+import { ClockIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { Badge } from "@/components/ui/Badge";
+import { type TaskFact, TaskFacts, TaskIconTile, TaskPoints } from "@/components/TaskCardParts";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
-import { getBucketLabels } from "@/lib/assignedTasksCadence";
 import { formatDate, formatReadableDate, formatTime, type TimeFormat } from "@/lib/formatDate";
 import { useTranslation } from "@/lib/i18nClient";
 import { getTimeZoneDayNumber } from "@/lib/timeZones";
 import { cn } from "@/lib/utils";
-import type { WeekViewTimelineEntry } from "@/lib/week-view/buildTimeline";
-
-type Labels = {
-	emptyTitle: string;
-	emptyDescription: string;
-	completed: string;
-	pendingApproval: string;
-	quickLog: string;
-};
+import type { WeekViewMember, WeekViewTimelineEntry } from "@/lib/week-view/buildTimeline";
 
 type Props = {
 	entries: WeekViewTimelineEntry[];
 	header?: ReactNode;
-	labels: Labels;
+	labels: { emptyTitle: string; emptyDescription: string };
+	// A specific member's completions are all theirs, so their name is left off each row.
+	selectedUserId: string;
 	timeFormat: TimeFormat;
 	timeZone: string;
-};
-
-const getEntryAppearance = (entry: WeekViewTimelineEntry, labels: Labels) => {
-	if (entry.status === "PENDING") {
-		return {
-			iconClass: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
-			badgeClass: "bg-amber-500/15 text-amber-700 dark:text-amber-200",
-			icon: Clock3Icon,
-			statusLabel: labels.pendingApproval,
-			showStatusBadge: true,
-		};
-	}
-	return {
-		iconClass: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
-		badgeClass: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-200",
-		icon: CheckCircle2Icon,
-		statusLabel: labels.completed,
-		showStatusBadge: false,
-	};
 };
 
 type DayBucket = {
@@ -91,7 +65,7 @@ const formatRelativeDayLabel = ({
 	return dateLabel;
 };
 
-export const WeekViewTimeline = ({ entries, header, labels, timeFormat, timeZone }: Props) => {
+export const WeekViewTimeline = ({ entries, header, labels, selectedUserId, timeFormat, timeZone }: Props) => {
 	const { t } = useTranslation();
 	const groups = groupEntriesByDay(entries, { timeZone });
 	const todayNumber = getTimeZoneDayNumber(new Date(), timeZone);
@@ -119,7 +93,7 @@ export const WeekViewTimeline = ({ entries, header, labels, timeFormat, timeZone
 										t,
 									})}
 									entries={group.entries}
-									labels={labels}
+									showCompleter={selectedUserId === "all"}
 									timeFormat={timeFormat}
 									timeZone={timeZone}
 								/>
@@ -142,96 +116,93 @@ const EmptyState = ({ title, description }: { title: string; description: string
 type DayGroupProps = {
 	dayLabel: string;
 	entries: WeekViewTimelineEntry[];
-	labels: Labels;
+	showCompleter: boolean;
 	timeFormat: TimeFormat;
 	timeZone: string;
 };
 
-const DayGroup = ({ dayLabel, entries, labels, timeFormat, timeZone }: DayGroupProps) => (
-	<section>
-		<h2 className="text-sm font-semibold uppercase tracking-[0.2em] text-muted-foreground">{dayLabel}</h2>
-		<ol className="mt-2 divide-y divide-border/50">
-			{entries.map((entry) => (
-				<li key={entry.id}>
-					<TimelineEntry entry={entry} labels={labels} timeFormat={timeFormat} timeZone={timeZone} />
-				</li>
-			))}
-		</ol>
-	</section>
-);
+const DayGroup = ({ dayLabel, entries, showCompleter, timeFormat, timeZone }: DayGroupProps) => {
+	const { t } = useTranslation();
+	// Points count once approved, matching the balance.
+	const approvedPoints = entries
+		.filter((entry) => entry.status === "APPROVED")
+		.reduce((sum, entry) => sum + entry.points, 0);
+	return (
+		<section>
+			<h2 className="flex items-baseline justify-between gap-3 font-semibold">
+				<span>{dayLabel}</span>
+				<span className="text-sm font-normal tabular-nums text-muted-foreground">
+					{t("{{count}} done", { count: entries.length })} · {t("+{{points}}", { points: approvedPoints })}
+				</span>
+			</h2>
+			<ol className="mt-1 divide-y divide-border/60">
+				{entries.map((entry) => (
+					<li key={entry.id}>
+						<TimelineEntry entry={entry} showCompleter={showCompleter} timeFormat={timeFormat} timeZone={timeZone} />
+					</li>
+				))}
+			</ol>
+		</section>
+	);
+};
 
 type TimelineEntryProps = {
 	entry: WeekViewTimelineEntry;
-	labels: Labels;
+	showCompleter: boolean;
 	timeFormat: TimeFormat;
 	timeZone: string;
 };
 
-const TimelineEntry = ({ entry, labels, timeFormat, timeZone }: TimelineEntryProps) => {
+const memberName = (member: WeekViewMember, unknown: string) => member.name ?? member.email ?? unknown;
+
+const TimelineEntry = ({ entry, showCompleter, timeFormat, timeZone }: TimelineEntryProps) => {
 	const { t } = useTranslation();
-	const appearance = getEntryAppearance(entry, labels);
-	const Icon = appearance.icon;
-	const timeLabel = formatTime(entry.occurredAt, timeFormat, timeZone);
-	const bucketLabel = entry.bucket ? getBucketLabels(t)[entry.bucket] : null;
-	const pointsLabel = t("{{count}} pts", { count: entry.points });
-	const assigneeLabel = entry.assignedTo
-		? t("Assigned to {{name}}", { name: entry.assignedTo.name ?? entry.assignedTo.email ?? t("Unknown") })
-		: entry.assignedTaskId
-			? t("Open")
+	const isPending = entry.status === "PENDING";
+	// The task's assignee is who it belongs to now: logs don't record it at completion, and tasks can be reassigned,
+	// so it reads as a present-tense "Assigned to", never as whose task it was. It is left off when it matches the
+	// completer.
+	const assignee =
+		entry.assignedTo && entry.assignedTo.id !== entry.completedBy.id
+			? memberName(entry.assignedTo, t("Unknown"))
 			: null;
-	const completerLabel = t("Completed by {{name}}", {
-		name: entry.completedBy.name ?? entry.completedBy.email ?? t("Unknown"),
+	const facts: TaskFact[] = [];
+	if (isPending) {
+		facts.push({
+			key: "pending",
+			content: t("Awaiting approval"),
+			className: "whitespace-nowrap font-medium text-foreground/80",
+		});
+	}
+	facts.push({
+		key: "time",
+		content: formatTime(entry.occurredAt, timeFormat, timeZone),
+		className: "whitespace-nowrap",
 	});
-	const gutterLabel = timeLabel;
-	const mobileMeta = [
-		{ key: "time", value: timeLabel },
-		{ key: "bucket", value: bucketLabel },
-		{ key: "points", value: pointsLabel },
-		{ key: "assignee", value: assigneeLabel },
-		{ key: "completer", value: completerLabel },
-	].filter((item): item is { key: string; value: string } => Boolean(item.value));
-	const desktopMeta = [
-		{ key: "bucket", value: bucketLabel },
-		{ key: "points", value: pointsLabel },
-		{ key: "assignee", value: assigneeLabel },
-		{ key: "completer", value: completerLabel },
-	].filter((item): item is { key: string; value: string } => Boolean(item.value));
+	if (showCompleter) {
+		facts.push({ key: "who", content: memberName(entry.completedBy, t("Unknown")) });
+	}
+	if (assignee) {
+		facts.push({ key: "assignee", content: t("Assigned to {{name}}", { name: assignee }) });
+	}
+	if (entry.assignedTaskId === null) {
+		facts.push({ key: "kind", content: t("Quick log"), className: "whitespace-nowrap" });
+	} else if (!entry.assignedTo) {
+		facts.push({ key: "kind", content: t("Open"), className: "whitespace-nowrap" });
+	}
 
 	return (
-		<div className="flex flex-wrap items-start gap-x-3 gap-y-2 px-2 py-3 transition-colors hover:bg-accent/40 lg:flex-nowrap lg:items-center lg:gap-4">
-			<span className="hidden w-16 shrink-0 text-sm tabular-nums text-muted-foreground lg:block">{gutterLabel}</span>
-			<div className={cn("shrink-0 rounded-full p-2", appearance.iconClass)}>
-				<Icon className="h-4 w-4" />
+		<div className="flex items-center gap-3 px-1 py-2.5">
+			<TaskIconTile iconKey={entry.iconKey} />
+			<div className="min-w-0 flex-1">
+				<p className={cn("font-semibold wrap-anywhere", isPending && "text-muted-foreground")}>{entry.description}</p>
+				<TaskFacts facts={facts} />
 			</div>
-			<div className="min-w-0 flex-1 space-y-1.5 lg:flex lg:flex-1 lg:flex-wrap lg:items-center lg:gap-3 lg:space-y-0">
-				<p className="truncate text-base font-semibold leading-tight lg:max-w-md">{entry.description}</p>
-				{entry.assignedTaskId === null ? <Badge variant="secondary">{labels.quickLog}</Badge> : null}
-				<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground lg:hidden">
-					{appearance.showStatusBadge ? (
-						<Badge variant="secondary" className={cn("font-medium", appearance.badgeClass)}>
-							{appearance.statusLabel}
-						</Badge>
-					) : null}
-					{mobileMeta.map((item) => (
-						<span key={`${entry.id}-mobile-${item.key}`}>{item.value}</span>
-					))}
-				</div>
-				<div className="hidden flex-wrap items-center gap-2 text-sm text-muted-foreground lg:flex">
-					{appearance.showStatusBadge ? (
-						<Badge variant="secondary" className={cn("font-medium", appearance.badgeClass)}>
-							{appearance.statusLabel}
-						</Badge>
-					) : null}
-					{desktopMeta.map((item, index) => (
-						<span key={`${entry.id}-desktop-${item.key}`} className="flex items-center gap-2">
-							{index === 0 && !appearance.showStatusBadge ? null : (
-								<span aria-hidden className="size-1 rounded-full bg-muted-foreground/40" />
-							)}
-							<span>{item.value}</span>
-						</span>
-					))}
-				</div>
-			</div>
+			<TaskPoints points={entry.points} muted={isPending} />
+			{isPending ? (
+				<span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center text-muted-foreground">
+					<ClockIcon className="h-4 w-4" />
+				</span>
+			) : null}
 		</div>
 	);
 };

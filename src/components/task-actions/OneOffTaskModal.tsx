@@ -2,9 +2,9 @@
 
 import { Loader2Icon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
 import { BUCKET_WINDOW_SHORT } from "@/components/task-actions/utils";
 import { Button } from "@/components/ui/Button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { useAsyncAction } from "@/hooks/useAsyncAction";
@@ -34,7 +34,6 @@ export const OneOffTaskModal = ({
 	const localizedBuckets = useMemo(() => getLocalizedDurationBuckets(t), [t]);
 	const [taskLabel, setTaskLabel] = useState("");
 	const [taskBucket, setTaskBucket] = useState<DurationKey>(defaultBucket);
-	const [isMounted, setIsMounted] = useState(false);
 	const { isPending: isSubmitPending, run: runSubmit, reset: resetSubmit } = useAsyncAction();
 
 	useEffect(() => {
@@ -44,14 +43,6 @@ export const OneOffTaskModal = ({
 			resetSubmit();
 		}
 	}, [open, defaultBucket, resetSubmit]);
-
-	useEffect(() => {
-		setIsMounted(true);
-	}, []);
-
-	if (!open || !isMounted) {
-		return null;
-	}
 
 	const canSubmit = taskLabel.trim().length >= 2;
 	const modalDisabled = disabled || isSubmitPending;
@@ -70,28 +61,19 @@ export const OneOffTaskModal = ({
 		});
 	};
 
-	return createPortal(
-		<div className="fixed inset-0 z-50">
-			<button
-				type="button"
-				className="absolute inset-0 bg-background/80 backdrop-blur-sm"
-				onClick={onClose}
-				aria-label={t("Close")}
-				disabled={isSubmitPending}
-			/>
-			<div
-				role="dialog"
-				aria-modal="true"
-				aria-label={t("Log one-off task")}
-				className="absolute inset-0 flex h-dvh w-full flex-col bg-background shadow-xl sm:inset-auto sm:left-1/2 sm:top-1/2 sm:h-auto sm:w-[calc(100%-2rem)] sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border"
-			>
-				<div className="flex items-center justify-between gap-2 border-b px-4 py-4">
-					<p className="text-sm font-semibold">{t("Log one-off task")}</p>
-					<Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={isSubmitPending}>
-						{t("Close")}
-					</Button>
-				</div>
-				<div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:max-h-[80vh] sm:flex-none">
+	return (
+		<Dialog
+			open={open}
+			onOpenChange={(next) => {
+				// A submission in flight finishes (and closes on success) before the sheet can be dismissed.
+				if (!next && !isSubmitPending) {
+					onClose();
+				}
+			}}
+		>
+			<DialogContent closeLabel={t("Close")} className="sm:max-w-md">
+				<DialogTitle className="pr-10">{t("Log one-off task")}</DialogTitle>
+				<div className="space-y-4">
 					<div className="space-y-2">
 						<Label htmlFor="one-off-task-name" className="text-xs text-muted-foreground">
 							{t("Task name")}
@@ -102,6 +84,7 @@ export const OneOffTaskModal = ({
 							value={taskLabel}
 							onChange={(event) => setTaskLabel(event.target.value)}
 							disabled={modalDisabled}
+							className="h-11 sm:h-9"
 						/>
 					</div>
 					<div className="space-y-2">
@@ -140,17 +123,16 @@ export const OneOffTaskModal = ({
 						</div>
 					</div>
 					<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-						<Button type="button" variant="outline" onClick={onClose} disabled={modalDisabled}>
+						<Button type="button" variant="outline" className="h-11 sm:h-9" onClick={onClose} disabled={modalDisabled}>
 							{t("Cancel")}
 						</Button>
-						<Button type="button" onClick={handleSubmit} disabled={modalDisabled || !canSubmit}>
+						<Button type="button" className="h-11 sm:h-9" onClick={handleSubmit} disabled={modalDisabled || !canSubmit}>
 							{submitPending ? <Loader2Icon className="mr-2 h-4 w-4 animate-spin" /> : null}
 							{t("Log one-off task")}
 						</Button>
 					</div>
 				</div>
-			</div>
-		</div>,
-		document.body,
+			</DialogContent>
+		</Dialog>
 	);
 };

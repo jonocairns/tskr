@@ -1,11 +1,10 @@
 import { closestCenter, DndContext } from "@dnd-kit/core";
 import { rectSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Loader2Icon, PlusIcon } from "lucide-react";
+import { Loader2Icon } from "lucide-react";
 import type { ReactNode, SyntheticEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
-import { createPortal } from "react-dom";
-
+import { AddTileIcon, addTileClassName } from "@/components/TaskCardParts";
 import {
 	type ApprovalOverrideOption,
 	PresetApprovalOverrideSelect,
@@ -20,6 +19,7 @@ import type { PresetSummary, PresetTemplate } from "@/components/task-actions/ty
 import { usePresetReorder } from "@/components/task-actions/usePresetReorder";
 import { BUCKET_WINDOW_SHORT, normalizeText } from "@/components/task-actions/utils";
 import { Button } from "@/components/ui/Button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/Tabs";
@@ -149,7 +149,6 @@ export const PresetActionsDrawer = ({
 	const [editIconKey, setEditIconKey] = useState<PresetIconKey | null>(null);
 	const [presetSearchQuery, setPresetSearchQuery] = useState("");
 	const [createModalOpen, setCreateModalOpen] = useState(false);
-	const [isMounted, setIsMounted] = useState(false);
 	const { isPending: isCreateActionPending, run: runCreateAction, reset: resetCreateAction } = useAsyncAction();
 	const { isPending: isEditActionPending, run: runEditAction, reset: resetEditAction } = useAsyncAction();
 
@@ -164,10 +163,6 @@ export const PresetActionsDrawer = ({
 			setTaskCreateMode("preset");
 		}
 	}, [allowOneOffMode, taskCreateMode]);
-
-	useEffect(() => {
-		setIsMounted(true);
-	}, []);
 
 	const useTaskCardGrid = showPresetList && !allowOneOffMode;
 
@@ -371,6 +366,7 @@ export const PresetActionsDrawer = ({
 					value={editLabel}
 					onChange={(event) => setEditLabel(event.target.value)}
 					disabled={editFormDisabled}
+					className="h-11 sm:h-9"
 				/>
 			</div>
 			<div className="space-y-2">
@@ -382,6 +378,7 @@ export const PresetActionsDrawer = ({
 					value={editBucket}
 					onChange={setEditBucket}
 					disabled={editFormDisabled}
+					className="h-11 sm:h-9"
 				/>
 			</div>
 			<div className="space-y-2">
@@ -393,6 +390,7 @@ export const PresetActionsDrawer = ({
 					value={editIconKey}
 					onChange={setEditIconKey}
 					disabled={editFormDisabled}
+					className="h-11 sm:h-9"
 					placeholder={t("Pick an icon")}
 					searchPlaceholder={t("Search icons...")}
 					noneLabel={t("No icon")}
@@ -421,18 +419,19 @@ export const PresetActionsDrawer = ({
 						value={editApprovalOverride}
 						onChange={setEditApprovalOverride}
 						disabled={editFormDisabled}
+						className="h-11 sm:h-9"
 					/>
 				</div>
 			) : null}
 			<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-				<Button type="submit" className="w-full" disabled={editFormDisabled || !canUpdate}>
+				<Button type="submit" className="h-11 sm:h-9 w-full" disabled={editFormDisabled || !canUpdate}>
 					{editActionPending ? <Loader2Icon className="mr-2 h-4 w-4 animate-spin" /> : null}
 					{t("Save")}
 				</Button>
 				<Button
 					type="button"
 					variant="outline"
-					className="w-full border-muted-foreground/40 hover:border-muted-foreground/60"
+					className="h-11 sm:h-9 w-full border-muted-foreground/40 hover:border-muted-foreground/60"
 					onClick={cancelEdit}
 					disabled={editFormDisabled}
 				>
@@ -474,6 +473,7 @@ export const PresetActionsDrawer = ({
 					value={customLabel}
 					onChange={(event) => setCustomLabel(event.target.value)}
 					disabled={createFormDisabled}
+					className="h-11 sm:h-9"
 				/>
 			</div>
 			{isPresetMode ? (
@@ -486,6 +486,7 @@ export const PresetActionsDrawer = ({
 						value={customIconKey}
 						onChange={setCustomIconKey}
 						disabled={createFormDisabled}
+						className="h-11 sm:h-9"
 						placeholder={t("Pick an icon")}
 						searchPlaceholder={t("Search icons...")}
 						noneLabel={t("No icon")}
@@ -535,6 +536,7 @@ export const PresetActionsDrawer = ({
 						value={customApprovalOverride}
 						onChange={setCustomApprovalOverride}
 						disabled={createFormDisabled}
+						className="h-11 sm:h-9"
 					/>
 				</div>
 			) : null}
@@ -557,7 +559,7 @@ export const PresetActionsDrawer = ({
 			) : null}
 			<Button
 				type="button"
-				className="h-auto min-h-9 w-full whitespace-normal px-3 py-2 text-center leading-tight"
+				className="h-auto min-h-11 w-full whitespace-normal sm:min-h-9 px-3 py-2 text-center leading-tight"
 				onClick={isPresetMode ? handleCreatePreset : handleLogTimed}
 				disabled={createFormDisabled || !canCreate}
 			>
@@ -568,7 +570,7 @@ export const PresetActionsDrawer = ({
 				<Button
 					type="button"
 					variant="outline"
-					className="w-full"
+					className="h-11 sm:h-9 w-full"
 					onClick={() => setCreateModalOpen(false)}
 					disabled={createFormDisabled}
 				>
@@ -618,13 +620,11 @@ export const PresetActionsDrawer = ({
 					<Button
 						type="button"
 						variant="outline"
-						className="group flex h-auto min-h-14 w-full cursor-pointer items-center justify-start gap-3 rounded-xl border-dashed border-primary/40 bg-gradient-to-br from-primary/10 via-background to-background px-3 py-2.5 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary hover:from-primary/15 hover:shadow-md"
+						className={addTileClassName}
 						onClick={() => setCreateModalOpen(true)}
 						disabled={disabled}
 					>
-						<span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white transition-colors group-hover:bg-white/90">
-							<PlusIcon className="h-5 w-5 text-black" />
-						</span>
+						<AddTileIcon />
 						<span className="truncate font-semibold">{t("Add to quick log")}</span>
 					</Button>
 					{sortedEditablePresets.length > 0 ? (
@@ -674,64 +674,29 @@ export const PresetActionsDrawer = ({
 				{sortedEditablePresets.length > 0 && filteredEditablePresets.length === 0 ? (
 					<p className="text-xs text-muted-foreground">{t("No tasks match that search.")}</p>
 				) : null}
-				{createModalOpen && isMounted
-					? createPortal(
-							<div className="fixed inset-0 z-50">
-								<button
-									type="button"
-									className="absolute inset-0 bg-background/80 backdrop-blur-sm"
-									onClick={() => setCreateModalOpen(false)}
-									aria-label={t("Close")}
-								/>
-								<div
-									role="dialog"
-									aria-modal="true"
-									aria-label={t("Add to quick log")}
-									className="absolute inset-0 flex h-dvh w-full flex-col bg-background shadow-xl sm:inset-auto sm:left-1/2 sm:top-1/2 sm:h-auto sm:w-[calc(100%-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border"
-								>
-									<div className="flex items-center justify-between gap-2 border-b px-4 py-4">
-										<p className="text-sm font-semibold">{t("Add to quick log")}</p>
-										<Button type="button" variant="ghost" size="sm" onClick={() => setCreateModalOpen(false)}>
-											{t("Close")}
-										</Button>
-									</div>
-									<div className="min-h-0 flex-1 overflow-y-auto p-4 sm:max-h-[80vh] sm:flex-none">
-										{createFormPanel(false, false)}
-									</div>
-								</div>
-							</div>,
-							document.body,
-						)
-					: null}
-				{editingPreset && isMounted
-					? createPortal(
-							<div className="fixed inset-0 z-50">
-								<button
-									type="button"
-									className="absolute inset-0 bg-background/80 backdrop-blur-sm"
-									onClick={cancelEdit}
-									aria-label={t("Close")}
-								/>
-								<div
-									role="dialog"
-									aria-modal="true"
-									aria-label={t("Edit task")}
-									className="absolute inset-0 flex h-dvh w-full flex-col bg-background shadow-xl sm:inset-auto sm:left-1/2 sm:top-1/2 sm:h-auto sm:w-[calc(100%-2rem)] sm:max-w-2xl sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:border"
-								>
-									<div className="flex items-center justify-between gap-2 border-b px-4 py-4">
-										<p className="text-sm font-semibold">{t("Edit task")}</p>
-										<Button type="button" variant="ghost" size="sm" onClick={cancelEdit}>
-											{t("Close")}
-										</Button>
-									</div>
-									<div className="min-h-0 flex-1 overflow-y-auto p-4 sm:max-h-[80vh] sm:flex-none">
-										{editFormPanel(editingPreset)}
-									</div>
-								</div>
-							</div>,
-							document.body,
-						)
-					: null}
+				<Dialog open={createModalOpen} onOpenChange={setCreateModalOpen}>
+					{createModalOpen ? (
+						<DialogContent closeLabel={t("Close")} className="sm:max-w-2xl">
+							<DialogTitle className="pr-10">{t("Add to quick log")}</DialogTitle>
+							{createFormPanel(false, false)}
+						</DialogContent>
+					) : null}
+				</Dialog>
+				<Dialog
+					open={editingPreset !== null}
+					onOpenChange={(open) => {
+						if (!open) {
+							cancelEdit();
+						}
+					}}
+				>
+					{editingPreset ? (
+						<DialogContent closeLabel={t("Close")} className="sm:max-w-2xl">
+							<DialogTitle className="pr-10">{t("Edit task")}</DialogTitle>
+							{editFormPanel(editingPreset)}
+						</DialogContent>
+					) : null}
+				</Dialog>
 			</div>
 		);
 	}
