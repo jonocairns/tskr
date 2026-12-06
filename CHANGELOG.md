@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.0](https://github.com/jonocairns/tskr/compare/1.14.0...1.15.0) (2026-12-06)
+
+
+### Features
+
+* **tasks:** edit Manage tasks in a sheet and tidy Done rows ([#236](https://github.com/jonocairns/tskr/issues/236)) ([9fd34aa](https://github.com/jonocairns/tskr/commit/9fd34aaa73084b30b5ba00d228f64df3312ea3dd))
+
 ## [1.14.0](https://github.com/jonocairns/tskr/compare/1.13.0...1.14.0) (2026-12-05)
 
 
