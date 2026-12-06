@@ -94,6 +94,8 @@ test.describe("as an approver", () => {
 		await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
 		await expect(page.getByText("Task removed", { exact: true }).first()).toBeVisible();
 		await expect(page.getByRole("button", { name: "Edit Water the plants" })).toHaveCount(0);
+		// It was the only task, so focus falls back to the list's heading.
+		await expect(page.getByText("All tasks", { exact: true })).toBeFocused();
 		await openTasks(page, householdId, "tab=done&userId=all");
 		const completion = page.getByRole("listitem").filter({ hasText: "Water the plants" });
 		await expect(completion).toBeVisible();
@@ -135,6 +137,7 @@ test.describe("as an approver", () => {
 		await expect(page.getByRole("alertdialog")).toContainText("Discard changes?");
 		await page.getByRole("button", { name: "Keep editing" }).click();
 		await expect(sheet.getByRole("combobox", { name: "Assignee" })).toHaveText("Morgan Member");
+		await expect(sheet.getByRole("combobox", { name: "Assignee" })).toBeFocused();
 
 		// Saving moves the task to its new assignee and puts focus back on it.
 		await sheet.getByRole("button", { name: "Save", exact: true }).click();
@@ -150,6 +153,14 @@ test.describe("as an approver", () => {
 		await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click();
 		await expect(sheet).toHaveCount(0);
 		await expect(editButton("Do the dishes")).toContainText("One-off");
+		await expect(editButton("Do the dishes")).toBeFocused();
+
+		// Removing a task moves focus to the next card in the list.
+		await editButton("Do the dishes").click();
+		await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+		await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click();
+		await expect(editButton("Do the dishes")).toHaveCount(0);
+		await expect(editButton("Feed the cat")).toBeFocused();
 
 		// The add bar opens the form, ready for a name.
 		await page.getByRole("button", { name: "Add task", exact: true }).click();
