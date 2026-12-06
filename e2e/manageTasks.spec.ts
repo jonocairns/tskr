@@ -133,6 +133,9 @@ test.describe("as an approver", () => {
 		await expect(sheet).toContainText("Vacuum the lounge");
 		await sheet.getByRole("combobox", { name: "Assignee" }).click();
 		await page.getByRole("option", { name: "Morgan Member" }).click();
+		// The select hands focus back to its trigger a tick after closing; the sheet remembers what had focus when
+		// Escape asks to discard, so wait for it.
+		await expect(sheet.getByRole("combobox", { name: "Assignee" })).toBeFocused();
 		await page.keyboard.press("Escape");
 		await expect(page.getByRole("alertdialog")).toContainText("Discard changes?");
 		await page.getByRole("button", { name: "Keep editing" }).click();
