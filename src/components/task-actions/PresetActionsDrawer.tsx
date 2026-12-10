@@ -619,7 +619,7 @@ export const PresetActionsDrawer = ({
 					) : null}
 					<TaskSearchBar searchQuery={presetSearchQuery} onSearchChange={setPresetSearchQuery} />
 				</div>
-				<div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(320px,1fr))]">
+				<div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr))]">
 					{sortedEditablePresets.length > 0 ? (
 						shouldRenderReorderContext ? (
 							<DndContext
