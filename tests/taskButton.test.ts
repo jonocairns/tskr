@@ -1,9 +1,6 @@
 /** @jest-environment jsdom */
 
 jest.mock("@/components/task-actions/presetIcons", () => ({ PresetIconGlyph: () => null }));
-jest.mock("@/components/task-actions/PresetDeleteDialog", () => ({
-	PresetDeleteDialog: ({ children }: { children: unknown }) => children,
-}));
 // Resolve plural keys from the English resource, as i18next does, so labels match what the app shows.
 jest.mock("@/lib/i18nClient", () => {
 	const resources: Record<string, string> = jest.requireActual("@/locales/en/translation.json");
@@ -64,16 +61,6 @@ test("the accessible name uses the plural for more than one point", async () => 
 	const { container, unmount } = await renderButton({ bucket: "ROUTINE" });
 
 	expect(container.querySelector("button")?.getAttribute("aria-label")).toBe(`Log Bins, ${routine?.points} points`);
-	await unmount();
-});
-
-test("edit mode replaces the points with edit and delete buttons", async () => {
-	const { container, unmount } = await renderButton({ isEditMode: true, canDelete: true });
-
-	expect(container.querySelector('[aria-label^="Log "]')).toBeNull();
-	expect(container.textContent).not.toContain(`+${bucket.points}`);
-	expect(container.querySelector('[aria-label="Edit task"]')).not.toBeNull();
-	expect(container.querySelector('[aria-label="Delete task"]')).not.toBeNull();
 	await unmount();
 });
 

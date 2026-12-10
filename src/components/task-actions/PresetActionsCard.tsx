@@ -1,6 +1,6 @@
 "use client";
 
-import { PencilIcon, PlusIcon, XIcon } from "lucide-react";
+import { PencilIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 
 import { QUICK_LOG_ANCHOR } from "@/components/PointsSummary";
@@ -154,11 +154,12 @@ export const PresetActionsCard = ({ headerAction, usualPresetIds = [] }: PresetA
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<div className="flex h-9 items-center gap-2">
 							<CardTitle className="whitespace-nowrap text-xl">{t("Quick log")}</CardTitle>
-							{/* Rendered only in edit mode so the hidden chip never takes room from the header actions. */}
+							{/* Rendered only in edit mode so the hidden chip never takes room from the header actions. Below
+							    400px the row can't also fit Add and Done, which already show the mode. */}
 							{isEditMode ? (
 								<Badge
 									variant="secondary"
-									className="h-5 px-2 text-[10px] uppercase tracking-wide motion-safe:animate-in motion-safe:fade-in"
+									className="h-5 px-2 text-[10px] uppercase tracking-wide motion-safe:animate-in motion-safe:fade-in max-[399px]:hidden"
 								>
 									<span className="text-rainbow-smooth animate-edit-mode-rainbow-pulse [text-shadow:0_0_10px_rgba(255,255,255,0.15)]">
 										{t("Edit mode")}
@@ -167,11 +168,11 @@ export const PresetActionsCard = ({ headerAction, usualPresetIds = [] }: PresetA
 							) : null}
 						</div>
 						{/* With the pencil too, a phone row can't fit every badge state, so the actions take their own row
-						    rather than wrapping whenever the badge flashes a gain. */}
+						    rather than wrapping whenever the badge flashes a gain. Edit mode has no badge and fits. */}
 						<div
 							className={cn(
 								"ml-auto flex items-center gap-1 sm:gap-1.5",
-								canManagePresets ? "max-sm:w-full max-sm:justify-end" : null,
+								canManagePresets && !isEditMode ? "max-sm:w-full max-sm:justify-end" : null,
 							)}
 						>
 							{isEditMode ? null : headerAction}
@@ -188,34 +189,37 @@ export const PresetActionsCard = ({ headerAction, usualPresetIds = [] }: PresetA
 								<span className="sm:hidden">{isEditMode ? t("Add") : t("One-off")}</span>
 								<span className="max-sm:hidden">{isEditMode ? t("Add to quick log") : t("Log one-off task")}</span>
 							</Button>
+							{/* One element for both states, so focus stays on it when edit mode opens or closes. */}
 							{canManagePresets ? (
 								<Button
 									type="button"
-									variant="ghost"
-									size="icon"
-									aria-label={isEditMode ? t("Close") : t("Manage quick log")}
+									variant={isEditMode ? "default" : "ghost"}
+									size={isEditMode ? "default" : "icon"}
+									aria-label={isEditMode ? undefined : t("Manage quick log")}
 									onClick={handleToggleEditMode}
-									className={cn(
-										"border border-transparent",
-										isEditMode ? "border-primary/50 bg-secondary text-secondary-foreground" : null,
-									)}
+									className={isEditMode ? "px-3 sm:px-4" : undefined}
 								>
-									{isEditMode ? <XIcon className="h-4 w-4" /> : <PencilIcon className="h-4 w-4" />}
+									{isEditMode ? t("Done") : <PencilIcon className="h-4 w-4" />}
 								</Button>
 							) : null}
 						</div>
 					</div>
 					<CardDescription className="min-h-5 leading-5">
-						{isEditMode ? t("Add or edit tasks") : t("Log work in one tap. Taps count towards matching listed tasks.")}
+						{isEditMode ? (
+							<>
+								<span className="max-sm:hidden">
+									{t("Drag the handle to reorder. Click a task to edit or delete it.")}
+								</span>
+								<span className="sm:hidden">{t("Drag the handle to reorder. Tap a task to edit it.")}</span>
+							</>
+						) : (
+							t("Log work in one tap. Taps count towards matching listed tasks.")
+						)}
 					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-4">
 					{isEditMode ? (
-						<PresetActionsManager
-							showListHeader={false}
-							createModalOpen={addModalOpen}
-							onCreateModalOpenChange={setAddModalOpen}
-						/>
+						<PresetActionsManager createModalOpen={addModalOpen} onCreateModalOpenChange={setAddModalOpen} />
 					) : (
 						<>
 							<TaskSearchBar searchQuery={searchQuery} onSearchChange={setSearchQuery} />

@@ -14,16 +14,11 @@ import { DURATION_BUCKETS, type DurationKey } from "@/lib/points";
 import type { PresetIconKey } from "@/lib/presetIcons";
 
 type PresetActionsManagerProps = {
-	showListHeader?: boolean;
 	createModalOpen: boolean;
 	onCreateModalOpenChange: (open: boolean) => void;
 };
 
-export const PresetActionsManager = ({
-	showListHeader = true,
-	createModalOpen,
-	onCreateModalOpenChange,
-}: PresetActionsManagerProps) => {
+export const PresetActionsManager = ({ createModalOpen, onCreateModalOpenChange }: PresetActionsManagerProps) => {
 	const {
 		householdId,
 		presetOptions,
@@ -34,7 +29,6 @@ export const PresetActionsManager = ({
 		currentUserRole,
 		disabled,
 		defaultBucket,
-		isPending,
 		isPresetPending,
 		startPresetTransition,
 	} = useTaskActions();
@@ -193,15 +187,12 @@ export const PresetActionsManager = ({
 			onReorderPresets={handleReorderPresets}
 			templatesByBucket={templatesByBucket}
 			disabled={disabled}
-			isPending={isPending}
 			isPresetPending={isPresetPending}
 			sortedEditablePresets={sortedEditablePresets}
 			presetDisplayLabels={presetDisplayLabels}
 			currentUserId={currentUserId}
 			canEditApprovalOverride={canEditApprovalOverride}
 			canManagePresets={canManagePresets}
-			allowOneOffMode={false}
-			showListHeader={showListHeader}
 			createModalOpen={createModalOpen}
 			onCreateModalOpenChange={onCreateModalOpenChange}
 		/>

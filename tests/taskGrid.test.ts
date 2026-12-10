@@ -1,9 +1,6 @@
 /** @jest-environment jsdom */
 
 jest.mock("@/components/task-actions/presetIcons", () => ({ PresetIconGlyph: () => null }));
-jest.mock("@/components/task-actions/PresetDeleteDialog", () => ({
-	PresetDeleteDialog: ({ children }: { children: unknown }) => children,
-}));
 jest.mock("@/lib/i18nClient", () => {
 	const resources: Record<string, string> = jest.requireActual("@/locales/en/translation.json");
 	return {
