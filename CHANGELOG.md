@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.0](https://github.com/jonocairns/tskr/compare/1.15.0...1.16.0) (2026-12-10)
+
+
+### Features
+
+* **quick-log:** lighter Quick log, usual tasks on phones and a list-based edit mode ([#241](https://github.com/jonocairns/tskr/issues/241)) ([0c5c610](https://github.com/jonocairns/tskr/commit/0c5c61052cd0fcd1e9331fbf6dbe3c5b2489a4f7))
+
 ## [1.15.0](https://github.com/jonocairns/tskr/compare/1.14.0...1.15.0) (2026-12-06)
 
 
