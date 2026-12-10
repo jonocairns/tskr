@@ -188,3 +188,62 @@ test.describe("on a phone", () => {
 		await expectBalance(page, 3);
 	});
 });
+
+test("Quick log edit mode reorders by the grip's keyboard controls and edits a task in place", async ({ page }) => {
+	const { householdId, userIds } = await createHousehold([{ user: "member", role: "DICTATOR" }]);
+	const presetIds: Record<string, string> = {};
+	for (const label of ["Feed the cat", "Water the plants", "Sweep the porch"]) {
+		presetIds[label] = (
+			await createPreset({ householdId, createdById: userIds.member, label, bucket: "QUICK" })
+		).presetId;
+	}
+
+	await openDashboard(page, householdId);
+	const card = quickLog(page);
+	const manage = card.getByRole("button", { name: "Manage quick log" });
+	await manage.click();
+	const order = () =>
+		card
+			.getByRole("button", { name: /^Edit / })
+			.evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label")));
+	await expect.poll(order).toEqual(["Edit Feed the cat", "Edit Water the plants", "Edit Sweep the porch"]);
+
+	// Only the grip drags: pick it up with Space, move it to the top, and drop it. dnd-kit listens for
+	// the next key only after announcing the last one, so each step waits for its announcement.
+	await card.getByRole("button", { name: "Reorder Sweep the porch" }).focus();
+	for (const [key, announcement] of [
+		["Space", "Picked up Sweep the porch, position 3 of 3."],
+		["ArrowUp", "Sweep the porch moved to position 2 of 3."],
+		["ArrowUp", "Sweep the porch moved to position 1 of 3."],
+		["Space", "Sweep the porch dropped at position 1 of 3."],
+	]) {
+		await page.keyboard.press(key);
+		await expect(page.getByRole("status").filter({ hasText: announcement })).toHaveCount(1);
+	}
+	await expect.poll(order).toEqual(["Edit Sweep the porch", "Edit Feed the cat", "Edit Water the plants"]);
+	await expect
+		.poll(async () =>
+			(
+				await getPrisma().presetTaskOrder.findMany({
+					where: { householdId, userId: userIds.member },
+					orderBy: { sortOrder: "asc" },
+					select: { presetId: true },
+				})
+			).map((row) => row.presetId),
+		)
+		.toEqual([presetIds["Sweep the porch"], presetIds["Feed the cat"], presetIds["Water the plants"]]);
+
+	// Selecting a row opens its form in place.
+	const row = card.getByRole("button", { name: "Edit Water the plants" });
+	await row.click();
+	await expect(row).toHaveAttribute("aria-expanded", "true");
+	const form = card.getByRole("form", { name: "Edit Water the plants" });
+	await form.getByLabel("Task name").fill("Water the ferns");
+	await form.getByRole("button", { name: "Save" }).click();
+	await expect(card.getByRole("button", { name: "Edit Water the ferns" })).toHaveAttribute("aria-expanded", "false");
+
+	// Done returns to logging, keeping focus on the toggle.
+	await card.getByRole("button", { name: "Done" }).click();
+	await expect(taskTile(card, "Water the ferns")).toBeVisible();
+	await expect(manage).toBeFocused();
+});
