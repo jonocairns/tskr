@@ -42,6 +42,7 @@ export default async function DashboardPage({ params }: Props) {
 		pendingLogs,
 		hasMoreApprovals,
 		presets,
+		usualPresetIds,
 		assignedTasks,
 		hasActiveAssignedTasks,
 		householdDoneThisWeek,
@@ -117,6 +118,7 @@ export default async function DashboardPage({ params }: Props) {
 				presets={presetSummaries}
 				currentUserId={userId}
 				currentUserRole={membership.role}
+				usualPresetIds={usualPresetIds}
 				headerAction={
 					<RewardProgressBadge
 						householdId={householdId}
@@ -125,6 +127,8 @@ export default async function DashboardPage({ params }: Props) {
 						claimsRemaining={rewardClaimAllowance?.remaining ?? null}
 						progressBarColor={progressBarColor}
 						compact
+						// Approvers' phone headers give the actions their own row; DOERs share one with the title.
+						tight={membership.role === "DOER"}
 					/>
 				}
 			/>

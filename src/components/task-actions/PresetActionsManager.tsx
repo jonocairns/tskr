@@ -15,9 +15,15 @@ import type { PresetIconKey } from "@/lib/presetIcons";
 
 type PresetActionsManagerProps = {
 	showListHeader?: boolean;
+	createModalOpen: boolean;
+	onCreateModalOpenChange: (open: boolean) => void;
 };
 
-export const PresetActionsManager = ({ showListHeader = true }: PresetActionsManagerProps) => {
+export const PresetActionsManager = ({
+	showListHeader = true,
+	createModalOpen,
+	onCreateModalOpenChange,
+}: PresetActionsManagerProps) => {
 	const {
 		householdId,
 		presetOptions,
@@ -196,6 +202,8 @@ export const PresetActionsManager = ({ showListHeader = true }: PresetActionsMan
 			canManagePresets={canManagePresets}
 			allowOneOffMode={false}
 			showListHeader={showListHeader}
+			createModalOpen={createModalOpen}
+			onCreateModalOpenChange={onCreateModalOpenChange}
 		/>
 	) : null;
 };

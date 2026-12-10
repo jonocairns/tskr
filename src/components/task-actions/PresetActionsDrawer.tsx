@@ -4,7 +4,6 @@ import { CSS } from "@dnd-kit/utilities";
 import { Loader2Icon } from "lucide-react";
 import type { ReactNode, SyntheticEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
-import { AddTileIcon, addTileClassName } from "@/components/TaskCardParts";
 import {
 	type ApprovalOverrideOption,
 	PresetApprovalOverrideSelect,
@@ -76,6 +75,9 @@ type Props = {
 	showPresetList?: boolean;
 	showListHeader?: boolean;
 	onLogTimedSuccess?: () => void;
+	/** The card header owns the "Add to quick log" button that opens the create dialog. */
+	createModalOpen: boolean;
+	onCreateModalOpenChange: (open: boolean) => void;
 };
 
 type SortableGridItemProps = {
@@ -129,6 +131,8 @@ export const PresetActionsDrawer = ({
 	showPresetList = true,
 	showListHeader = true,
 	onLogTimedSuccess,
+	createModalOpen,
+	onCreateModalOpenChange: setCreateModalOpen,
 }: Props) => {
 	const { t } = useTranslation();
 	const localizedBuckets = useMemo(() => getLocalizedDurationBuckets(t), [t]);
@@ -148,7 +152,6 @@ export const PresetActionsDrawer = ({
 	const [editIsShared, setEditIsShared] = useState(true);
 	const [editIconKey, setEditIconKey] = useState<PresetIconKey | null>(null);
 	const [presetSearchQuery, setPresetSearchQuery] = useState("");
-	const [createModalOpen, setCreateModalOpen] = useState(false);
 	const { isPending: isCreateActionPending, run: runCreateAction, reset: resetCreateAction } = useAsyncAction();
 	const { isPending: isEditActionPending, run: runEditAction, reset: resetEditAction } = useAsyncAction();
 
@@ -617,16 +620,6 @@ export const PresetActionsDrawer = ({
 					<TaskSearchBar searchQuery={presetSearchQuery} onSearchChange={setPresetSearchQuery} />
 				</div>
 				<div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(320px,1fr))]">
-					<Button
-						type="button"
-						variant="outline"
-						className={addTileClassName}
-						onClick={() => setCreateModalOpen(true)}
-						disabled={disabled}
-					>
-						<AddTileIcon />
-						<span className="truncate font-semibold">{t("Add to quick log")}</span>
-					</Button>
 					{sortedEditablePresets.length > 0 ? (
 						shouldRenderReorderContext ? (
 							<DndContext

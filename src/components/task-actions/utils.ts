@@ -20,3 +20,12 @@ export const sortEditablePresets = (presets: PresetSummary[], currentUserId: str
 		return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
 	});
 };
+
+// Phones show this many Quick log tasks before "Show all".
+export const QUICK_LOG_PHONE_LIMIT = 4;
+
+// Usual tasks keep the saved order so the section doesn't reshuffle as counts change.
+export const selectUsualPresets = <T extends { id: string }>(presets: T[], usualPresetIds: string[]) => {
+	const usualIds = new Set(usualPresetIds);
+	return presets.filter((preset) => usualIds.has(preset.id)).slice(0, QUICK_LOG_PHONE_LIMIT);
+};

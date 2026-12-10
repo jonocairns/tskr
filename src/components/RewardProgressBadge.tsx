@@ -177,7 +177,11 @@ export const RewardProgressBadge = ({
 			{gain > 0 ? (
 				<span
 					aria-hidden="true"
-					className="text-xs font-semibold text-emerald-600 motion-safe:animate-in motion-safe:fade-in dark:text-emerald-400"
+					className={cn(
+						"text-xs font-semibold text-emerald-600 motion-safe:animate-in motion-safe:fade-in dark:text-emerald-400",
+						// A gain needs its balance beside it, so it hides with the number.
+						tight && state.kind !== "progress" ? "max-[389px]:hidden" : null,
+					)}
 				>
 					{`+${format(gain)}`}
 				</span>
