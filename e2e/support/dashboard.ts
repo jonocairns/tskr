@@ -1,4 +1,4 @@
-import { expect, type Page, type Request } from "@playwright/test";
+import { expect, type Locator, type Page, type Request } from "@playwright/test";
 
 // Server-rendered controls are visible before React attaches their handlers, and
 // a click in that window is silently lost. The dashboard opens its live-refresh
@@ -47,5 +47,10 @@ export const expectBalance = async (page: Page, points: number) => {
 };
 
 // Quick log tiles are buttons named "Log <label>, <points> points".
-export const taskTile = (page: Page, label: string) =>
-	page.getByRole("button", { name: new RegExp(`^Log ${label}, \\d+ points?$`) });
+export const taskTile = (scope: Page | Locator, label: string) =>
+	scope.getByRole("button", { name: new RegExp(`^Log ${label}, \\d+ points?$`) });
+
+export const quickLog = (page: Page) => page.locator("#quick-log");
+
+export const toastUndo = (page: Page) =>
+	page.getByRole("region", { name: /Notifications/ }).getByRole("button", { name: "Undo" });

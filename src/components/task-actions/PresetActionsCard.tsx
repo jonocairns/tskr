@@ -1,6 +1,6 @@
 "use client";
 
-import { PencilIcon, XIcon } from "lucide-react";
+import { PencilIcon, PlusIcon } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 
 import { QUICK_LOG_ANCHOR } from "@/components/PointsSummary";
@@ -11,7 +11,7 @@ import { TaskConfirmationDialog } from "@/components/task-actions/TaskConfirmati
 import { TaskGrid } from "@/components/task-actions/TaskGrid";
 import { TaskSearchBar } from "@/components/task-actions/TaskSearchBar";
 import { useLocalizedPresetOptions } from "@/components/task-actions/useLocalizedPresetOptions";
-import { normalizeText, sortEditablePresets } from "@/components/task-actions/utils";
+import { normalizeText, selectUsualPresets, sortEditablePresets } from "@/components/task-actions/utils";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
@@ -20,7 +20,12 @@ import { useTranslation } from "@/lib/i18nClient";
 import type { DurationKey } from "@/lib/points";
 import { cn } from "@/lib/utils";
 
-export const PresetActionsCard = ({ headerAction }: { headerAction?: ReactNode }) => {
+type PresetActionsCardProps = {
+	headerAction?: ReactNode;
+	usualPresetIds?: string[];
+};
+
+export const PresetActionsCard = ({ headerAction, usualPresetIds = [] }: PresetActionsCardProps) => {
 	const {
 		householdId,
 		presetOptions,
@@ -37,6 +42,9 @@ export const PresetActionsCard = ({ headerAction }: { headerAction?: ReactNode }
 	const [oneOffModalOpen, setOneOffModalOpen] = useState(false);
 	const [searchQuery, setSearchQuery] = useState("");
 	const [isEditMode, setIsEditMode] = useState(false);
+	const [addModalOpen, setAddModalOpen] = useState(false);
+	// Held here, above anything a refresh remounts, so logging keeps the phone list open.
+	const [phoneListExpanded, setPhoneListExpanded] = useState(false);
 
 	const { t } = useTranslation();
 	const canManagePresets = currentUserRole !== "DOER";
@@ -61,10 +69,14 @@ export const PresetActionsCard = ({ headerAction }: { headerAction?: ReactNode }
 		}));
 	}, [localizedLabelById, sortedEditablePresets]);
 	const normalizedQuery = normalizeText(searchQuery);
-	const filteredPresets =
-		normalizedQuery.length > 0
-			? sortedLocalizedPresets.filter((preset) => normalizeText(preset.label).includes(normalizedQuery))
-			: sortedLocalizedPresets;
+	const isFiltering = normalizedQuery.length > 0;
+	const filteredPresets = isFiltering
+		? sortedLocalizedPresets.filter((preset) => normalizeText(preset.label).includes(normalizedQuery))
+		: sortedLocalizedPresets;
+	const usualPresets = useMemo(
+		() => selectUsualPresets(sortedLocalizedPresets, usualPresetIds),
+		[sortedLocalizedPresets, usualPresetIds],
+	);
 
 	const logTask = (taskId: string) =>
 		logPreset(
@@ -123,7 +135,10 @@ export const PresetActionsCard = ({ headerAction }: { headerAction?: ReactNode }
 		setConfirmDialogOpen(false);
 		setPendingTaskId(null);
 		setOneOffModalOpen(false);
+		setAddModalOpen(false);
 	};
+
+	const ownActionsRow = canManagePresets && !isEditMode;
 
 	return (
 		<>
@@ -138,60 +153,92 @@ export const PresetActionsCard = ({ headerAction }: { headerAction?: ReactNode }
 					<div className="pointer-events-none absolute inset-0 rounded-xl border border-transparent animate-edit-border-pulse" />
 				) : null}
 				<CardHeader className="space-y-1">
-					<div className="flex items-start justify-between gap-2">
-						<div className="space-y-1">
-							<div className="flex h-7 items-center gap-2">
-								<CardTitle className="whitespace-nowrap text-xl">{t("Quick log")}</CardTitle>
-								{/* Rendered only in edit mode so the hidden chip never takes room from the header action. */}
-								{isEditMode ? (
-									<Badge
-										variant="secondary"
-										className="h-5 px-2 text-[10px] uppercase tracking-wide motion-safe:animate-in motion-safe:fade-in"
-									>
-										<span className="text-rainbow-smooth animate-edit-mode-rainbow-pulse [text-shadow:0_0_10px_rgba(255,255,255,0.15)]">
-											{t("Edit mode")}
-										</span>
-									</Badge>
-								) : null}
-							</div>
-							<CardDescription className="min-h-5 leading-5">
-								{isEditMode
-									? t("Add or edit tasks")
-									: t("Log work in one tap. Taps count towards matching listed tasks.")}
-							</CardDescription>
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<div className="flex h-9 items-center gap-2">
+							<CardTitle className="whitespace-nowrap text-xl">{t("Quick log")}</CardTitle>
+							{/* Rendered only in edit mode so the hidden chip never takes room from the header actions. Below
+							    400px the row can't also fit Add and Done, which already show the mode. */}
+							{isEditMode ? (
+								<Badge
+									variant="secondary"
+									className="h-5 px-2 text-[10px] uppercase tracking-wide motion-safe:animate-in motion-safe:fade-in max-[399px]:hidden"
+								>
+									<span className="text-rainbow-smooth animate-edit-mode-rainbow-pulse [text-shadow:0_0_10px_rgba(255,255,255,0.15)]">
+										{t("Edit mode")}
+									</span>
+								</Badge>
+							) : null}
 						</div>
-						<div className="flex items-center gap-1">
+						{/* With the pencil too, a phone row can't fit every badge state, so the actions take their own row
+						    under the title rather than wrapping whenever the badge flashes a gain. The badge leads at the
+						    left and the buttons hold the right edge, so a "+N" flash grows into the gap and moves nothing.
+						    Edit mode has no badge and fits beside the title. */}
+						<div
+							className={cn(
+								"ml-auto flex items-center gap-1 sm:gap-1.5",
+								ownActionsRow ? "max-sm:ml-0 max-sm:w-full" : null,
+							)}
+						>
 							{isEditMode ? null : headerAction}
+							{/* Phones show a short label; the accessible name keeps the full action. */}
+							<Button
+								type="button"
+								variant="outline"
+								aria-label={isEditMode ? t("Add to quick log") : t("Log one-off task")}
+								onClick={() => (isEditMode ? setAddModalOpen(true) : setOneOffModalOpen(true))}
+								disabled={disabled}
+								className={cn(
+									"gap-1 bg-transparent px-2.5 shadow-none sm:gap-1.5 sm:px-3",
+									ownActionsRow ? "max-sm:ml-auto" : null,
+								)}
+							>
+								<PlusIcon aria-hidden="true" />
+								<span className="sm:hidden">{isEditMode ? t("Add") : t("One-off")}</span>
+								<span className="max-sm:hidden">{isEditMode ? t("Add to quick log") : t("Log one-off task")}</span>
+							</Button>
+							{/* One element for both states, so focus stays on it when edit mode opens or closes. */}
 							{canManagePresets ? (
 								<Button
 									type="button"
-									variant="ghost"
-									size="icon"
-									aria-label={isEditMode ? t("Close") : t("Manage quick log")}
+									variant={isEditMode ? "default" : "ghost"}
+									size={isEditMode ? "default" : "icon"}
+									aria-label={isEditMode ? undefined : t("Manage quick log")}
 									onClick={handleToggleEditMode}
-									className={cn(
-										"border border-transparent",
-										isEditMode ? "border-primary/50 bg-secondary text-secondary-foreground" : null,
-									)}
+									className={isEditMode ? "px-3 sm:px-4" : undefined}
 								>
-									{isEditMode ? <XIcon className="h-4 w-4" /> : <PencilIcon className="h-4 w-4" />}
+									{isEditMode ? t("Done") : <PencilIcon className="h-4 w-4" />}
 								</Button>
 							) : null}
 						</div>
 					</div>
+					<CardDescription className="min-h-5 leading-5">
+						{isEditMode ? (
+							<>
+								<span className="max-sm:hidden">
+									{t("Drag the handle to reorder. Click a task to edit or delete it.")}
+								</span>
+								<span className="sm:hidden">{t("Drag the handle to reorder. Tap a task to edit it.")}</span>
+							</>
+						) : (
+							t("Log work in one tap. Taps count towards matching listed tasks.")
+						)}
+					</CardDescription>
 				</CardHeader>
 				<CardContent className="space-y-4">
 					{isEditMode ? (
-						<PresetActionsManager showListHeader={false} />
+						<PresetActionsManager createModalOpen={addModalOpen} onCreateModalOpenChange={setAddModalOpen} />
 					) : (
 						<>
 							<TaskSearchBar searchQuery={searchQuery} onSearchChange={setSearchQuery} />
 							<TaskGrid
 								presetOptions={sortedLocalizedPresets}
 								filteredPresets={filteredPresets}
+								usualPresets={usualPresets}
+								isFiltering={isFiltering}
+								expanded={phoneListExpanded}
+								onExpandedChange={setPhoneListExpanded}
 								disabled={disabled}
 								onTaskClick={handleTaskClick}
-								onOneOffClick={() => setOneOffModalOpen(true)}
 							/>
 						</>
 					)}

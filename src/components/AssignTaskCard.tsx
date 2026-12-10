@@ -352,7 +352,9 @@ export const AssignTaskCard = ({
 								<p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
 									<PresetIconGlyph iconKey={selectedPreset.iconKey} className="h-3.5 w-3.5" />
 									<span>
-										{selectedBucket ? `${selectedBucket.label} (${selectedBucket.points} pts)` : selectedPreset.bucket}
+										{selectedBucket
+											? t("{{label}} ({{count}} pts)", { label: selectedBucket.label, count: selectedBucket.points })
+											: selectedPreset.bucket}
 									</span>
 									<span aria-hidden="true">·</span>
 									<span>{approvalSummary}</span>
@@ -407,7 +409,7 @@ export const AssignTaskCard = ({
 									)}
 								</div>
 								<div className="grid content-start gap-2">
-									<Label htmlFor="new-preset-bucket">{t("Points")}</Label>
+									<Label htmlFor="new-preset-bucket">{t("Effort")}</Label>
 									<PresetBucketSelect
 										id="new-preset-bucket"
 										value={newBucket}

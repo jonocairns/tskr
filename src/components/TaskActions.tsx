@@ -13,6 +13,8 @@ type TaskActionsProps = {
 	currentUserRole: "DICTATOR" | "APPROVER" | "DOER";
 	/** Shown in the Quick log header outside edit mode. */
 	headerAction?: ReactNode;
+	/** The viewer's most-logged Quick log items lately, for the phone's "Your usual" section. */
+	usualPresetIds?: string[];
 };
 
 export const TaskActions = ({
@@ -21,6 +23,7 @@ export const TaskActions = ({
 	currentUserId,
 	currentUserRole,
 	headerAction,
+	usualPresetIds,
 }: TaskActionsProps) => {
 	return (
 		<TaskActionsProvider
@@ -30,7 +33,7 @@ export const TaskActions = ({
 			currentUserRole={currentUserRole}
 		>
 			<div className="grid gap-4">
-				<PresetActionsCard headerAction={headerAction} />
+				<PresetActionsCard headerAction={headerAction} usualPresetIds={usualPresetIds} />
 			</div>
 		</TaskActionsProvider>
 	);

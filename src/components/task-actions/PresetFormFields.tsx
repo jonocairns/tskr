@@ -34,12 +34,12 @@ export const PresetBucketSelect = ({ id, value, onChange, disabled, className }:
 	return (
 		<Select value={value} onValueChange={(next: DurationKey) => onChange(next)} disabled={disabled}>
 			<SelectTrigger id={id} className={className}>
-				<SelectValue placeholder={t("Points")} />
+				<SelectValue placeholder={t("Effort")} />
 			</SelectTrigger>
 			<SelectContent>
 				{localizedBuckets.map((bucket) => (
 					<SelectItem key={bucket.key} value={bucket.key}>
-						{bucket.label} ({bucket.points} pts)
+						{t("{{label}} ({{count}} pts)", { label: bucket.label, count: bucket.points })}
 					</SelectItem>
 				))}
 			</SelectContent>

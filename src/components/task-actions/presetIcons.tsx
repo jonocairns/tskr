@@ -19,6 +19,36 @@ const splitIconName = (value: string) => {
 		.join(" ");
 };
 
+// Lucide numbers its variants ("trash-2", "clock-3"); the glyph already shows which one, so labels drop a single
+// trailing digit after a word. Meaningful numbers ("arrow-down-0-1", "clock-10") stay.
+const getBaseIconName = (value: string) => value.replace(/([a-z])-\d$/, "$1");
+
+// A friendly, sentence-case label: "trash-2" reads "Trash", "square-chevron-right" reads "Square chevron right".
+const humaniseIconName = (value: string) => {
+	const words = getBaseIconName(value).split("-").join(" ");
+	return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+};
+
+// Household words people search for that Lucide's names don't contain.
+const ICON_SEARCH_ALIASES: Record<string, string> = {
+	trash: "bin rubbish garbage waste",
+	"washing-machine": "laundry",
+	shirt: "laundry clothes",
+	utensils: "cutlery dishes",
+	"utensils-crossed": "cutlery dishes",
+	"cooking-pot": "cook dinner",
+	"spray-can": "cleaning",
+	sprout: "garden plant",
+	"paw-print": "pet dog cat",
+	dog: "pet",
+	cat: "pet",
+	toilet: "bathroom",
+	bath: "bathroom",
+	bed: "bedroom",
+	"bed-double": "bedroom",
+	"bed-single": "bedroom",
+};
+
 const toKebabCase = (value: string) => {
 	return value
 		.replace(/([a-z0-9])([A-Z])/g, "$1-$2")
@@ -31,11 +61,13 @@ const toKebabCase = (value: string) => {
 const presetIconOptionsInternal: PresetIconOption[] = [...iconNames]
 	.sort((a, b) => a.localeCompare(b))
 	.map((name) => {
-		const label = splitIconName(name);
+		const label = humaniseIconName(name);
+		const aliases = ICON_SEARCH_ALIASES[getBaseIconName(name)] ?? "";
 		return {
 			key: name,
 			label,
-			searchValue: `${label} ${name} ${name.replace(/-/g, "")}`.toLowerCase(),
+			// Keeps the raw name ("trash 2", "trash2") searchable alongside the friendly label.
+			searchValue: `${label} ${splitIconName(name)} ${name} ${name.replace(/-/g, "")} ${aliases}`.toLowerCase(),
 		};
 	});
 
@@ -66,7 +98,7 @@ export const getPresetIconLabel = (iconKey?: string | null): string => {
 	if (!resolved) {
 		return "General";
 	}
-	return presetIconLabelByKey.get(resolved) ?? splitIconName(resolved);
+	return presetIconLabelByKey.get(resolved) ?? humaniseIconName(resolved);
 };
 
 type PresetIconGlyphProps = {

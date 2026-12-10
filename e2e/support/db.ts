@@ -90,12 +90,14 @@ export const createApprovedLog = async ({
 	description,
 	bucket,
 	points = BUCKET_POINTS[bucket],
+	presetId,
 }: {
 	householdId: string;
 	userId: string;
 	description: string;
 	bucket: DurationKey;
 	points?: number;
+	presetId?: string;
 }) => {
 	await getPrisma().pointLog.create({
 		data: {
@@ -106,6 +108,7 @@ export const createApprovedLog = async ({
 			points,
 			description,
 			status: "APPROVED",
+			presetId,
 		},
 	});
 };

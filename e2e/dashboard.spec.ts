@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectBalance, history, openDashboard, openTasks, taskTile } from "./support/dashboard";
+import { expectBalance, history, openDashboard, openTasks, quickLog, taskTile, toastUndo } from "./support/dashboard";
 import { createApprovedLog, createAssignment, createHousehold, createPreset, getPrisma } from "./support/db";
 import { AUTH_STATE, USERS } from "./support/env";
 
@@ -136,4 +136,122 @@ test("Quick log counts towards another member's task without confirmation or an 
 	await openTasks(page, householdId, "tab=done&userId=all");
 	await expect(page.getByRole("listitem").filter({ hasText: label })).toBeVisible();
 	await expect(page.getByText("Quick log", { exact: true })).toHaveCount(0);
+});
+
+test.describe("on a phone", () => {
+	test.use({ viewport: { width: 390, height: 844 } });
+
+	test("Quick log finds a task beyond the usual ones and logs it once by keyboard", async ({ page }) => {
+		const { householdId, userIds } = await createHousehold([{ user: "member", role: "DICTATOR" }]);
+		const labels = ["Make the bed", "Feed the cat", "Empty the dishwasher", "Wipe the bench", "Sweep the porch"];
+		const presets = [];
+		for (const label of [...labels, "Polish the brass"]) {
+			presets.push(await createPreset({ householdId, createdById: userIds.member, label, bucket: "QUICK" }));
+		}
+		// One recent log makes "Feed the cat" the member's usual task.
+		await createApprovedLog({
+			householdId,
+			userId: userIds.member,
+			description: "Feed the cat",
+			bucket: "QUICK",
+			presetId: presets[1].presetId,
+		});
+
+		await openDashboard(page, householdId);
+		const card = quickLog(page);
+		const usual = card.getByRole("region", { name: "Your usual" });
+		await expect(taskTile(usual, "Feed the cat")).toBeVisible();
+		await expect(taskTile(card, "Polish the brass")).toBeHidden();
+
+		// Search covers every task while the list is collapsed.
+		await card.getByRole("searchbox", { name: "Search tasks" }).fill("brass");
+		await expect(taskTile(card, "Polish the brass")).toBeVisible();
+		await card.getByRole("searchbox", { name: "Search tasks" }).fill("");
+		await expect(taskTile(card, "Polish the brass")).toBeHidden();
+
+		const showAll = card.getByRole("button", { name: "Show all 6 tasks" });
+		await showAll.click();
+		await expect(card.getByRole("button", { name: "Show fewer" })).toHaveAttribute("aria-expanded", "true");
+
+		const brass = taskTile(card, "Polish the brass");
+		await brass.focus();
+		await page.keyboard.press("Enter");
+
+		await expect(toastUndo(page)).toBeVisible();
+		await expect(history(page).getByRole("row", { name: /Polish the brass/ })).toHaveCount(1);
+		await expectBalance(page, 6);
+		// Logging refreshes the page without collapsing the list.
+		await expect(card.getByRole("button", { name: "Show fewer" })).toHaveAttribute("aria-expanded", "true");
+
+		await toastUndo(page).click();
+		await expect(history(page).getByRole("row", { name: /Polish the brass/ })).toContainText("Reverted");
+		await expectBalance(page, 3);
+	});
+});
+
+test("Quick log edit mode reorders by the grip's keyboard controls and edits a task in a sheet", async ({ page }) => {
+	const { householdId, userIds } = await createHousehold([{ user: "member", role: "DICTATOR" }]);
+	const presetIds: Record<string, string> = {};
+	for (const label of ["Feed the cat", "Water the plants", "Sweep the porch"]) {
+		presetIds[label] = (
+			await createPreset({ householdId, createdById: userIds.member, label, bucket: "QUICK" })
+		).presetId;
+	}
+
+	await openDashboard(page, householdId);
+	const card = quickLog(page);
+	const manage = card.getByRole("button", { name: "Manage quick log" });
+	await manage.click();
+	const order = () =>
+		card
+			.getByRole("button", { name: /^Edit / })
+			.evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label")));
+	await expect.poll(order).toEqual(["Edit Feed the cat", "Edit Water the plants", "Edit Sweep the porch"]);
+
+	// Only the grip drags: pick it up with Space, move it to the top, and drop it. dnd-kit listens for
+	// the next key only after announcing the last one, so each step waits for its announcement.
+	await card.getByRole("button", { name: "Reorder Sweep the porch" }).focus();
+	for (const [key, announcement] of [
+		["Space", "Picked up Sweep the porch, position 3 of 3."],
+		["ArrowUp", "Sweep the porch moved to position 2 of 3."],
+		["ArrowUp", "Sweep the porch moved to position 1 of 3."],
+		["Space", "Sweep the porch dropped at position 1 of 3."],
+	]) {
+		await page.keyboard.press(key);
+		await expect(page.getByRole("status").filter({ hasText: announcement })).toHaveCount(1);
+	}
+	await expect.poll(order).toEqual(["Edit Sweep the porch", "Edit Feed the cat", "Edit Water the plants"]);
+	await expect
+		.poll(async () =>
+			(
+				await getPrisma().presetTaskOrder.findMany({
+					where: { householdId, userId: userIds.member },
+					orderBy: { sortOrder: "asc" },
+					select: { presetId: true },
+				})
+			).map((row) => row.presetId),
+		)
+		.toEqual([presetIds["Sweep the porch"], presetIds["Feed the cat"], presetIds["Water the plants"]]);
+
+	// Selecting a row opens its edit sheet. Closing an edited draft asks first, and keeping it carries on.
+	await card.getByRole("button", { name: "Edit Water the plants" }).click();
+	const sheet = page.getByRole("dialog");
+	await expect(sheet).toContainText("Water the plants");
+	const name = sheet.getByLabel("Task name");
+	await name.fill("Water the ferns");
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("alertdialog")).toContainText("Discard changes?");
+	await page.getByRole("button", { name: "Keep editing" }).click();
+	await expect(name).toBeFocused();
+	await expect(name).toHaveValue("Water the ferns");
+
+	// Saving closes the sheet and puts focus back on the row.
+	await sheet.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(sheet).toHaveCount(0);
+	await expect(card.getByRole("button", { name: "Edit Water the ferns" })).toBeFocused();
+
+	// Done returns to logging, keeping focus on the toggle.
+	await card.getByRole("button", { name: "Done" }).click();
+	await expect(taskTile(card, "Water the ferns")).toBeVisible();
+	await expect(manage).toBeFocused();
 });

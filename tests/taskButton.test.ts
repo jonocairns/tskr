@@ -1,9 +1,6 @@
 /** @jest-environment jsdom */
 
 jest.mock("@/components/task-actions/presetIcons", () => ({ PresetIconGlyph: () => null }));
-jest.mock("@/components/task-actions/PresetDeleteDialog", () => ({
-	PresetDeleteDialog: ({ children }: { children: unknown }) => children,
-}));
 // Resolve plural keys from the English resource, as i18next does, so labels match what the app shows.
 jest.mock("@/lib/i18nClient", () => {
 	const resources: Record<string, string> = jest.requireActual("@/locales/en/translation.json");
@@ -47,10 +44,11 @@ const renderButton = async (props: Partial<Parameters<typeof TaskButton>[0]> = {
 	return { container, unmount: () => act(async () => root.unmount()) };
 };
 
-test("the card shows +N points with no level badge or duration line", async () => {
+test("the tile is a native button that shows +N points with no level badge or duration line", async () => {
 	const { container, unmount } = await renderButton();
 	const card = container.querySelector("button");
 
+	expect(card?.getAttribute("type")).toBe("button");
 	expect(card?.textContent).toBe(`Bins+${bucket.points}`);
 	expect(container.textContent).not.toContain(bucket.label);
 	expect(container.textContent).not.toContain("pts");
@@ -66,31 +64,24 @@ test("the accessible name uses the plural for more than one point", async () => 
 	await unmount();
 });
 
-test("edit mode replaces the points with edit and delete buttons", async () => {
-	const { container, unmount } = await renderButton({ isEditMode: true, canDelete: true });
+test("a pending log keeps the tile focusable but ignores presses", async () => {
+	const onClick = jest.fn();
+	const { container, unmount } = await renderButton({ disabled: true, onClick });
+	const card = container.querySelector("button");
 
-	expect(container.querySelector('[aria-label^="Log "]')).toBeNull();
-	expect(container.textContent).not.toContain(`+${bucket.points}`);
-	expect(container.querySelector('[aria-label="Edit task"]')).not.toBeNull();
-	expect(container.querySelector('[aria-label="Delete task"]')).not.toBeNull();
+	expect(card?.disabled).toBe(false);
+	expect(card?.getAttribute("aria-disabled")).toBe("true");
+	await act(async () => card?.click());
+	expect(onClick).not.toHaveBeenCalled();
 	await unmount();
 });
 
-test("the tile is a real button that logs on click and stays inert while disabled", async () => {
+test("pressing a tile logs its task once", async () => {
 	const onClick = jest.fn();
 	const { container, unmount } = await renderButton({ onClick });
-	const card = container.querySelector("button");
 
-	expect(card?.getAttribute("type")).toBe("button");
-	await act(async () => card?.click());
+	await act(async () => container.querySelector("button")?.click());
+	expect(onClick).toHaveBeenCalledTimes(1);
 	expect(onClick).toHaveBeenCalledWith("preset-1");
 	await unmount();
-
-	const disabledClick = jest.fn();
-	const disabled = await renderButton({ onClick: disabledClick, disabled: true });
-	const disabledCard = disabled.container.querySelector("button");
-	expect(disabledCard?.disabled).toBe(true);
-	await act(async () => disabledCard?.click());
-	expect(disabledClick).not.toHaveBeenCalled();
-	await disabled.unmount();
 });
