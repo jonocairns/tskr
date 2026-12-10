@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectBalance, history, openDashboard, openTasks, taskTile } from "./support/dashboard";
+import { expectBalance, history, openDashboard, openTasks, quickLog, taskTile, toastUndo } from "./support/dashboard";
 import { createApprovedLog, createAssignment, createHousehold, createPreset, getPrisma } from "./support/db";
 import { AUTH_STATE, USERS } from "./support/env";
 
@@ -136,4 +136,55 @@ test("Quick log counts towards another member's task without confirmation or an 
 	await openTasks(page, householdId, "tab=done&userId=all");
 	await expect(page.getByRole("listitem").filter({ hasText: label })).toBeVisible();
 	await expect(page.getByText("Quick log", { exact: true })).toHaveCount(0);
+});
+
+test.describe("on a phone", () => {
+	test.use({ viewport: { width: 390, height: 844 } });
+
+	test("Quick log finds a task beyond the usual ones and logs it once by keyboard", async ({ page }) => {
+		const { householdId, userIds } = await createHousehold([{ user: "member", role: "DICTATOR" }]);
+		const labels = ["Make the bed", "Feed the cat", "Empty the dishwasher", "Wipe the bench", "Sweep the porch"];
+		const presets = [];
+		for (const label of [...labels, "Polish the brass"]) {
+			presets.push(await createPreset({ householdId, createdById: userIds.member, label, bucket: "QUICK" }));
+		}
+		// One recent log makes "Feed the cat" the member's usual task.
+		await createApprovedLog({
+			householdId,
+			userId: userIds.member,
+			description: "Feed the cat",
+			bucket: "QUICK",
+			presetId: presets[1].presetId,
+		});
+
+		await openDashboard(page, householdId);
+		const card = quickLog(page);
+		const usual = card.getByRole("region", { name: "Your usual" });
+		await expect(taskTile(usual, "Feed the cat")).toBeVisible();
+		await expect(taskTile(card, "Polish the brass")).toBeHidden();
+
+		// Search covers every task while the list is collapsed.
+		await card.getByRole("searchbox", { name: "Search tasks" }).fill("brass");
+		await expect(taskTile(card, "Polish the brass")).toBeVisible();
+		await card.getByRole("searchbox", { name: "Search tasks" }).fill("");
+		await expect(taskTile(card, "Polish the brass")).toBeHidden();
+
+		const showAll = card.getByRole("button", { name: "Show all 6 tasks" });
+		await showAll.click();
+		await expect(card.getByRole("button", { name: "Show fewer" })).toHaveAttribute("aria-expanded", "true");
+
+		const brass = taskTile(card, "Polish the brass");
+		await brass.focus();
+		await page.keyboard.press("Enter");
+
+		await expect(toastUndo(page)).toBeVisible();
+		await expect(history(page).getByRole("row", { name: /Polish the brass/ })).toHaveCount(1);
+		await expectBalance(page, 6);
+		// Logging refreshes the page without collapsing the list.
+		await expect(card.getByRole("button", { name: "Show fewer" })).toHaveAttribute("aria-expanded", "true");
+
+		await toastUndo(page).click();
+		await expect(history(page).getByRole("row", { name: /Polish the brass/ })).toContainText("Reverted");
+		await expectBalance(page, 3);
+	});
 });
