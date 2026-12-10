@@ -36,42 +36,44 @@ export const TaskButton = ({
 	const { t } = useTranslation();
 	const durationBuckets = useMemo(() => getLocalizedDurationBuckets(t), [t]);
 	const points = durationBuckets.find((b) => b.key === bucket)?.points ?? 0;
-	const rootClassName =
-		"group flex min-h-14 w-full items-center gap-3 rounded-xl border border-raised-border bg-raised px-3 text-left text-sm shadow-sm transition hover:border-primary/60 hover:bg-accent/30 hover:shadow-md";
-	const icon = (
-		<span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-			<PresetIconGlyph iconKey={iconKey} className="h-5 w-5 text-foreground" />
-		</span>
-	);
-	const name = <span className="min-w-0 flex-1 truncate font-semibold">{label}</span>;
 
 	if (!isEditMode) {
-		// A real button: keyboard activation and disabled state come for free. Spans only inside.
+		// Logging stays focusable while a log is pending, so keyboard users keep their place.
 		return (
 			<button
 				type="button"
-				disabled={disabled}
+				aria-disabled={disabled || undefined}
 				aria-label={t("Log {{task}}, {{count}} points", { task: label, count: points })}
-				onClick={() => onClick(id)}
+				onClick={() => {
+					if (!disabled) onClick(id);
+				}}
 				className={cn(
-					rootClassName,
-					"cursor-pointer py-2.5 font-medium hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0",
+					"flex min-h-12 w-full cursor-pointer items-center gap-3 rounded-lg bg-muted/50 px-3 py-2 text-left text-sm transition-[background-color,border-color,scale] duration-150 hover:bg-muted active:scale-[0.98] motion-reduce:active:scale-100",
+					"focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+					"aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-muted/50 aria-disabled:active:scale-100",
+					"sm:min-h-11 sm:w-auto sm:max-w-full sm:gap-2 sm:rounded-xl sm:border sm:border-raised-border sm:bg-raised/60 sm:hover:border-muted-foreground/40 sm:hover:bg-raised sm:active:bg-muted sm:aria-disabled:hover:border-raised-border sm:aria-disabled:hover:bg-raised/60",
 				)}
 			>
-				{icon}
-				{name}
-				<span aria-hidden="true" className="shrink-0 font-semibold tabular-nums text-foreground">
+				<PresetIconGlyph iconKey={iconKey} className="h-4 w-4 shrink-0 text-muted-foreground" />
+				<span className="min-w-0 flex-1 truncate font-medium sm:flex-none">{label}</span>
+				<span aria-hidden="true" className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground sm:ml-0">
 					{t("+{{points}}", { points })}
 				</span>
 			</button>
 		);
 	}
 
-	// Edit mode holds its own buttons, so the tile itself cannot be one.
 	return (
-		<div className={cn(rootClassName, "py-1.5", disabled ? "opacity-50" : null)}>
-			{icon}
-			{name}
+		<div
+			className={cn(
+				"group flex min-h-14 w-full items-center gap-3 rounded-xl border border-raised-border bg-raised px-3 py-1.5 text-left text-sm shadow-sm transition hover:border-primary/60 hover:bg-accent/30 hover:shadow-md",
+				disabled ? "opacity-50" : null,
+			)}
+		>
+			<span aria-hidden="true" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+				<PresetIconGlyph iconKey={iconKey} className="h-5 w-5 text-foreground" />
+			</span>
+			<span className="min-w-0 flex-1 truncate font-semibold">{label}</span>
 			<div className="flex shrink-0 items-center overflow-hidden rounded-lg border border-border/70">
 				<Button
 					type="button"

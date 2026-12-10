@@ -47,10 +47,11 @@ const renderButton = async (props: Partial<Parameters<typeof TaskButton>[0]> = {
 	return { container, unmount: () => act(async () => root.unmount()) };
 };
 
-test("the card shows +N points with no level badge or duration line", async () => {
+test("the tile is a native button that shows +N points with no level badge or duration line", async () => {
 	const { container, unmount } = await renderButton();
 	const card = container.querySelector("button");
 
+	expect(card?.getAttribute("type")).toBe("button");
 	expect(card?.textContent).toBe(`Bins+${bucket.points}`);
 	expect(container.textContent).not.toContain(bucket.label);
 	expect(container.textContent).not.toContain("pts");
@@ -76,21 +77,24 @@ test("edit mode replaces the points with edit and delete buttons", async () => {
 	await unmount();
 });
 
-test("the tile is a real button that logs on click and stays inert while disabled", async () => {
+test("a pending log keeps the tile focusable but ignores presses", async () => {
 	const onClick = jest.fn();
-	const { container, unmount } = await renderButton({ onClick });
+	const { container, unmount } = await renderButton({ disabled: true, onClick });
 	const card = container.querySelector("button");
 
-	expect(card?.getAttribute("type")).toBe("button");
+	expect(card?.disabled).toBe(false);
+	expect(card?.getAttribute("aria-disabled")).toBe("true");
 	await act(async () => card?.click());
+	expect(onClick).not.toHaveBeenCalled();
+	await unmount();
+});
+
+test("pressing a tile logs its task once", async () => {
+	const onClick = jest.fn();
+	const { container, unmount } = await renderButton({ onClick });
+
+	await act(async () => container.querySelector("button")?.click());
+	expect(onClick).toHaveBeenCalledTimes(1);
 	expect(onClick).toHaveBeenCalledWith("preset-1");
 	await unmount();
-
-	const disabledClick = jest.fn();
-	const disabled = await renderButton({ onClick: disabledClick, disabled: true });
-	const disabledCard = disabled.container.querySelector("button");
-	expect(disabledCard?.disabled).toBe(true);
-	await act(async () => disabledCard?.click());
-	expect(disabledClick).not.toHaveBeenCalled();
-	await disabled.unmount();
 });
