@@ -46,7 +46,7 @@ export const TaskGrid = ({
 	const isCollapsed = canCollapse && !expanded;
 
 	const renderTile = (task: PresetOption, className?: string) => (
-		<li key={task.id} className={cn("sm:max-w-full", className)}>
+		<li key={task.id} className={cn("max-sm:border-b max-sm:border-border sm:max-w-full", className)}>
 			<TaskButton
 				id={task.id}
 				label={task.label}
@@ -57,7 +57,9 @@ export const TaskGrid = ({
 			/>
 		</li>
 	);
-	const listClassName = "flex flex-col gap-2 sm:flex-row sm:flex-wrap";
+	// Phones: a divided list (top rule on the list, a rule under each row, so rows hidden while collapsed leave no
+	// double line). Desktop: wrapping name-width buttons.
+	const listClassName = "flex flex-col max-sm:border-t max-sm:border-border sm:flex-row sm:flex-wrap sm:gap-2";
 
 	if (hasNoSavedTasks) {
 		return <p className="text-xs text-muted-foreground">{t("No saved tasks yet.")}</p>;
