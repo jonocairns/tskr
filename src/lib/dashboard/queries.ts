@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { LogStatus } from "@prisma/client";
 
 import { buildAssignedTaskEntries } from "@/lib/dashboard/assigned";
+import { getUsualPresetIds } from "@/lib/dashboard/usualPresets";
 import { DEFAULT_DATE_FORMAT, DEFAULT_TIME_FORMAT } from "@/lib/formatDate";
 import { applyUserPresetOrdering } from "@/lib/presetTaskOrdering";
 import { getVisiblePresetWhere } from "@/lib/presetVisibility";
@@ -65,6 +66,7 @@ export async function getDashboardData(userId: string, householdId: string) {
 		taskLogDates,
 		approvalMemberCount,
 		pendingTaskCount,
+		usualPresetIds,
 	] = await Promise.all([
 		prisma.pointLog.groupBy({
 			by: ["userId"],
@@ -190,6 +192,7 @@ export async function getDashboardData(userId: string, householdId: string) {
 				kind: { in: ["PRESET", "TIMED"] },
 			},
 		}),
+		getUsualPresetIds(userId, householdId, now),
 	]);
 
 	const timeZone = household?.timeZone ?? DEFAULT_TIME_ZONE;
@@ -249,6 +252,7 @@ export async function getDashboardData(userId: string, householdId: string) {
 		pendingLogs: trimmedApprovals,
 		hasMoreApprovals,
 		presets: orderedPresets,
+		usualPresetIds,
 		hasActiveAssignedTasks: assignedTasks.length > 0,
 		householdDoneThisWeek,
 		assignedTasks: buildAssignedTaskEntries({
