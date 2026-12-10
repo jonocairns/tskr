@@ -1,6 +1,6 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ChevronRightIcon, GripVerticalIcon, Loader2Icon, Trash2Icon } from "lucide-react";
+import { ChevronDownIcon, GripVerticalIcon, Loader2Icon, Trash2Icon } from "lucide-react";
 import type { CSSProperties, HTMLAttributes, Ref, SyntheticEvent } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -105,7 +105,7 @@ const PresetEditForm = ({
 			id={id}
 			aria-label={t("Edit {{task}}", { task: label })}
 			onSubmit={handleSubmit}
-			className="space-y-4 border-t border-border bg-muted/20 px-4 py-4 sm:pl-[4.25rem]"
+			className="space-y-4 border-t border-border bg-muted/20 px-4 py-4 sm:pl-20"
 		>
 			<div className="grid gap-4 sm:grid-cols-2">
 				<div className="space-y-2">
@@ -245,12 +245,17 @@ const RowFrame = ({ rowRef, style, isDragging = false, handle, ...props }: RowFr
 			ref={rowRef}
 			style={style}
 			className={cn(
-				"relative bg-card first:rounded-t-xl last:rounded-b-xl",
+				"relative overflow-hidden bg-card first:rounded-t-xl last:rounded-b-xl",
 				isDragging ? "z-10 rounded-xl bg-raised shadow-lg ring-1 ring-raised-border" : null,
 			)}
 		>
 			<div ref={containerRef}>
-				<div className="flex min-h-13 items-stretch">
+				<div
+					className={cn(
+						"flex min-h-13 items-stretch transition-colors hover:bg-muted/40 motion-reduce:transition-none",
+						isOpen ? "bg-muted/20" : null,
+					)}
+				>
 					<button
 						type="button"
 						ref={handle.ref}
@@ -274,7 +279,7 @@ const RowFrame = ({ rowRef, style, isDragging = false, handle, ...props }: RowFr
 						aria-expanded={isOpen}
 						aria-controls={isOpen ? formId : undefined}
 						onClick={() => onOpenChange(!isOpen)}
-						className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-3 pr-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+						className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-3 pr-3 pl-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
 					>
 						<PresetIconGlyph iconKey={preset.iconKey} className="h-4 w-4 shrink-0 text-muted-foreground" />
 						<span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span>
@@ -282,11 +287,11 @@ const RowFrame = ({ rowRef, style, isDragging = false, handle, ...props }: RowFr
 							<span className="max-sm:hidden">{meta}</span>
 							<span className="sm:hidden">{t("+{{points}}", { points })}</span>
 						</span>
-						<ChevronRightIcon
+						<ChevronDownIcon
 							aria-hidden="true"
 							className={cn(
 								"h-4 w-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
-								isOpen ? "rotate-90" : null,
+								isOpen ? "rotate-180" : null,
 							)}
 						/>
 					</button>
