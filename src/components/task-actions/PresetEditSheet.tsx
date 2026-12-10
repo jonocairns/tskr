@@ -255,7 +255,9 @@ export const PresetEditSheet = ({
 									<span className="text-sm">{t("Share with household")}</span>
 								</label>
 							) : null}
-							<div className="flex flex-wrap items-center gap-2">
+							{/* Phones stack full-width actions with Save on top, like the confirmation dialogs' footers;
+							    desktop keeps one row with Delete task at the left. */}
+							<div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
 								{canDelete ? (
 									<PresetDeleteDialog presetId={preset.id} label={label} onDelete={handleDelete}>
 										<Button
@@ -264,7 +266,7 @@ export const PresetEditSheet = ({
 											disabled={fieldsDisabled}
 											className={cn(
 												CONTROL_CLASS_NAME,
-												"-ml-3 text-destructive hover:bg-destructive/10 hover:text-destructive",
+												"w-full text-destructive hover:bg-destructive/10 hover:text-destructive sm:-ml-3 sm:w-auto",
 											)}
 										>
 											<Trash2Icon aria-hidden="true" />
@@ -272,20 +274,20 @@ export const PresetEditSheet = ({
 										</Button>
 									</PresetDeleteDialog>
 								) : null}
-								<span className="flex-1" />
+								<span className="hidden flex-1 sm:block" />
 								<Button
 									type="button"
 									variant="outline"
 									onClick={requestClose}
 									disabled={isPending}
-									className={CONTROL_CLASS_NAME}
+									className={cn(CONTROL_CLASS_NAME, "w-full sm:w-auto")}
 								>
 									{t("Cancel")}
 								</Button>
 								<Button
 									type="submit"
 									disabled={fieldsDisabled || !canSave}
-									className={cn(CONTROL_CLASS_NAME, "min-w-20")}
+									className={cn(CONTROL_CLASS_NAME, "w-full sm:w-auto sm:min-w-20")}
 								>
 									{isPending ? <Loader2Icon className="animate-spin" aria-hidden="true" /> : null}
 									{t("Save")}
