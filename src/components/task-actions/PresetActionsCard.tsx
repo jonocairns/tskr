@@ -138,6 +138,8 @@ export const PresetActionsCard = ({ headerAction, usualPresetIds = [] }: PresetA
 		setAddModalOpen(false);
 	};
 
+	const ownActionsRow = canManagePresets && !isEditMode;
+
 	return (
 		<>
 			<Card
@@ -168,11 +170,13 @@ export const PresetActionsCard = ({ headerAction, usualPresetIds = [] }: PresetA
 							) : null}
 						</div>
 						{/* With the pencil too, a phone row can't fit every badge state, so the actions take their own row
-						    rather than wrapping whenever the badge flashes a gain. Edit mode has no badge and fits. */}
+						    under the title rather than wrapping whenever the badge flashes a gain. The badge leads at the
+						    left and the buttons hold the right edge, so a "+N" flash grows into the gap and moves nothing.
+						    Edit mode has no badge and fits beside the title. */}
 						<div
 							className={cn(
 								"ml-auto flex items-center gap-1 sm:gap-1.5",
-								canManagePresets && !isEditMode ? "max-sm:w-full max-sm:justify-end" : null,
+								ownActionsRow ? "max-sm:ml-0 max-sm:w-full" : null,
 							)}
 						>
 							{isEditMode ? null : headerAction}
@@ -183,7 +187,10 @@ export const PresetActionsCard = ({ headerAction, usualPresetIds = [] }: PresetA
 								aria-label={isEditMode ? t("Add to quick log") : t("Log one-off task")}
 								onClick={() => (isEditMode ? setAddModalOpen(true) : setOneOffModalOpen(true))}
 								disabled={disabled}
-								className="gap-1 bg-transparent px-2.5 shadow-none sm:gap-1.5 sm:px-3"
+								className={cn(
+									"gap-1 bg-transparent px-2.5 shadow-none sm:gap-1.5 sm:px-3",
+									ownActionsRow ? "max-sm:ml-auto" : null,
+								)}
 							>
 								<PlusIcon aria-hidden="true" />
 								<span className="sm:hidden">{isEditMode ? t("Add") : t("One-off")}</span>
