@@ -233,7 +233,9 @@ export const PresetActionsDrawer = ({
 		onDelete: () => handleDelete(preset.id),
 	});
 
-	const listClassName = "divide-y divide-border rounded-xl border border-border";
+	// Phones: the same divided list as logging (a top rule here, one under each row). Desktop: a bordered list.
+	const listClassName =
+		"max-sm:border-t max-sm:border-border sm:divide-y sm:divide-border sm:rounded-xl sm:border sm:border-border";
 
 	const createFormPanel = (
 		<div className="space-y-3">
