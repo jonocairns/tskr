@@ -112,8 +112,8 @@ export const OneOffTaskModal = ({
 										/>
 										<span className="text-sm font-semibold">{bucket.label}</span>
 										<span className="text-xs text-muted-foreground">
-											{t("{{points}} pts · {{window}}", {
-												points: bucket.points,
+											{t("{{count}} pts · {{window}}", {
+												count: bucket.points,
 												window: BUCKET_WINDOW_SHORT[bucket.key],
 											})}
 										</span>

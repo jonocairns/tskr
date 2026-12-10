@@ -222,7 +222,7 @@ const RowFrame = ({ rowRef, style, isDragging = false, handle, ...props }: RowFr
 	const points = getBucketPoints(preset.bucket);
 	// Points, then only what differs from the usual shared, completer's-default task.
 	const meta = [
-		t("+{{points}} pts", { points }),
+		t("+{{count}} pts", { count: points }),
 		preset.isShared ? null : t("Only you"),
 		preset.approvalOverride === "REQUIRE" ? t("Needs approval") : null,
 		preset.approvalOverride === "SKIP" ? t("No approval") : null,
