@@ -189,7 +189,7 @@ test.describe("on a phone", () => {
 	});
 });
 
-test("Quick log edit mode reorders by the grip's keyboard controls and edits a task in place", async ({ page }) => {
+test("Quick log edit mode reorders by the grip's keyboard controls and edits a task in a sheet", async ({ page }) => {
 	const { householdId, userIds } = await createHousehold([{ user: "member", role: "DICTATOR" }]);
 	const presetIds: Record<string, string> = {};
 	for (const label of ["Feed the cat", "Water the plants", "Sweep the porch"]) {
@@ -233,14 +233,22 @@ test("Quick log edit mode reorders by the grip's keyboard controls and edits a t
 		)
 		.toEqual([presetIds["Sweep the porch"], presetIds["Feed the cat"], presetIds["Water the plants"]]);
 
-	// Selecting a row opens its form in place.
-	const row = card.getByRole("button", { name: "Edit Water the plants" });
-	await row.click();
-	await expect(row).toHaveAttribute("aria-expanded", "true");
-	const form = card.getByRole("form", { name: "Edit Water the plants" });
-	await form.getByLabel("Task name").fill("Water the ferns");
-	await form.getByRole("button", { name: "Save" }).click();
-	await expect(card.getByRole("button", { name: "Edit Water the ferns" })).toHaveAttribute("aria-expanded", "false");
+	// Selecting a row opens its edit sheet. Closing an edited draft asks first, and keeping it carries on.
+	await card.getByRole("button", { name: "Edit Water the plants" }).click();
+	const sheet = page.getByRole("dialog");
+	await expect(sheet).toContainText("Water the plants");
+	const name = sheet.getByLabel("Task name");
+	await name.fill("Water the ferns");
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("alertdialog")).toContainText("Discard changes?");
+	await page.getByRole("button", { name: "Keep editing" }).click();
+	await expect(name).toBeFocused();
+	await expect(name).toHaveValue("Water the ferns");
+
+	// Saving closes the sheet and puts focus back on the row.
+	await sheet.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(sheet).toHaveCount(0);
+	await expect(card.getByRole("button", { name: "Edit Water the ferns" })).toBeFocused();
 
 	// Done returns to logging, keeping focus on the toggle.
 	await card.getByRole("button", { name: "Done" }).click();

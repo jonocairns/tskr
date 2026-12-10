@@ -2,7 +2,8 @@ import { type Announcements, closestCenter, DndContext, type ScreenReaderInstruc
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { Loader2Icon } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { PresetEditRow, type PresetEditValues, SortablePresetEditRow } from "@/components/task-actions/PresetEditRow";
+import { PresetEditRow, SortablePresetEditRow } from "@/components/task-actions/PresetEditRow";
+import { PresetEditSheet, type PresetEditValues } from "@/components/task-actions/PresetEditSheet";
 import {
 	type ApprovalOverrideOption,
 	PresetApprovalOverrideSelect,
@@ -68,7 +69,7 @@ type Props = {
 	onCreateModalOpenChange: (open: boolean) => void;
 };
 
-// Quick log edit mode: one reorderable list whose rows open their edit form in place.
+// Quick log edit mode: one reorderable list whose rows open an edit sheet.
 export const PresetActionsDrawer = ({
 	defaultBucket,
 	onCreatePreset,
@@ -97,7 +98,11 @@ export const PresetActionsDrawer = ({
 	const [customApprovalOverride, setCustomApprovalOverride] = useState<ApprovalOverrideOption>("DEFAULT");
 	const [customIsShared, setCustomIsShared] = useState(true);
 	const [customIconKey, setCustomIconKey] = useState<PresetIconKey | null>(null);
-	const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
+	// The open edit sheet: the task as it opened (its draft starts there, so refreshes never reset it).
+	const [editing, setEditing] = useState<PresetSummary | null>(null);
+	// The row that takes focus once the sheet closes: the edited one, or a neighbour after a delete.
+	const focusAfterCloseRef = useRef<string | null>(null);
+	const listAreaRef = useRef<HTMLDivElement>(null);
 	const [presetSearchQuery, setPresetSearchQuery] = useState("");
 	const { isPending: isCreateActionPending, run: runCreateAction } = useAsyncAction();
 
@@ -120,8 +125,7 @@ export const PresetActionsDrawer = ({
 	const sortedEditablePresetsById = useMemo(() => {
 		return new Map(sortedEditablePresets.map((preset) => [preset.id, preset]));
 	}, [sortedEditablePresets]);
-	const canReorderPresets =
-		!isFiltering && Boolean(onReorderPresets) && !disabled && !isPresetPending && editingPresetId === null;
+	const canReorderPresets = !isFiltering && Boolean(onReorderPresets) && !disabled && !isPresetPending;
 	const {
 		sensors,
 		dragOrderedPresetIds,
@@ -197,40 +201,35 @@ export const PresetActionsDrawer = ({
 		});
 	};
 
-	const handleSave = async (presetId: string, values: PresetEditValues) => {
-		const success = await onUpdatePreset(
-			presetId,
-			values.label,
-			values.bucket,
-			values.isShared,
-			values.approvalOverride,
-			values.iconKey,
-		);
+	const handleSave = (presetId: string, values: PresetEditValues) =>
+		onUpdatePreset(presetId, values.label, values.bucket, values.isShared, values.approvalOverride, values.iconKey);
+
+	const visiblePresetIds = isFiltering ? filteredEditablePresets.map((preset) => preset.id) : dragOrderedPresetIds;
+	const openEditor = (preset: PresetSummary) => {
+		focusAfterCloseRef.current = preset.id;
+		setEditing(preset);
+	};
+	const handleDelete = async (presetId: string) => {
+		const index = visiblePresetIds.indexOf(presetId);
+		const success = await onDeletePreset(presetId);
 		if (success) {
-			setEditingPresetId((current) => (current === presetId ? null : current));
+			focusAfterCloseRef.current = visiblePresetIds[index + 1] ?? visiblePresetIds[index - 1] ?? null;
 		}
 		return success;
 	};
-
-	const handleDelete = async (presetId: string) => {
-		const success = await onDeletePreset(presetId);
-		if (success) {
-			setEditingPresetId((current) => (current === presetId ? null : current));
-		}
-		return success;
+	// Back to the edited row (or its neighbour after a delete), else the filter once the list is empty.
+	const focusAfterClose = () => {
+		const target = focusAfterCloseRef.current;
+		const row = target
+			? listAreaRef.current?.querySelector<HTMLElement>(`[data-preset-edit-id="${CSS.escape(target)}"]`)
+			: null;
+		(row ?? listAreaRef.current?.querySelector<HTMLElement>("input"))?.focus({ preventScroll: true });
 	};
 
 	const rowProps = (preset: PresetSummary) => ({
 		preset,
 		label: labelOf(preset),
-		isOpen: editingPresetId === preset.id,
-		onOpenChange: (open: boolean) => setEditingPresetId(open ? preset.id : null),
-		disabled,
-		canDelete: preset.createdById === currentUserId,
-		canManagePresets,
-		canEditApprovalOverride,
-		onSave: (values: PresetEditValues) => handleSave(preset.id, values),
-		onDelete: () => handleDelete(preset.id),
+		onOpen: () => openEditor(preset),
 	});
 
 	// Phones: the same divided list as logging (a top rule here, one under each row). Desktop: a bordered list.
@@ -375,7 +374,7 @@ export const PresetActionsDrawer = ({
 	);
 
 	return (
-		<div className="space-y-4">
+		<div ref={listAreaRef} className="space-y-4">
 			<TaskSearchBar searchQuery={presetSearchQuery} onSearchChange={setPresetSearchQuery} />
 			{sortedEditablePresets.length === 0 ? (
 				<p className="text-xs text-muted-foreground">{t("No tasks yet")}</p>
@@ -410,6 +409,22 @@ export const PresetActionsDrawer = ({
 			)}
 			{isFiltering && filteredEditablePresets.length > 0 ? (
 				<p className="text-xs text-muted-foreground">{t("Clear search to reorder tasks.")}</p>
+			) : null}
+			{editing ? (
+				<PresetEditSheet
+					key={editing.id}
+					preset={editing}
+					label={labelOf(sortedEditablePresetsById.get(editing.id) ?? editing)}
+					isRemoved={!sortedEditablePresetsById.has(editing.id)}
+					disabled={disabled}
+					canDelete={editing.createdById === currentUserId}
+					canManagePresets={canManagePresets}
+					canEditApprovalOverride={canEditApprovalOverride}
+					onSave={(values) => handleSave(editing.id, values)}
+					onDelete={() => handleDelete(editing.id)}
+					onClose={() => setEditing(null)}
+					onFocusAfterClose={focusAfterClose}
+				/>
 			) : null}
 			<Dialog open={createModalOpen} onOpenChange={setCreateModalOpen}>
 				{createModalOpen ? (
