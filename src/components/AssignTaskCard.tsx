@@ -409,7 +409,7 @@ export const AssignTaskCard = ({
 									)}
 								</div>
 								<div className="grid content-start gap-2">
-									<Label htmlFor="new-preset-bucket">{t("Points")}</Label>
+									<Label htmlFor="new-preset-bucket">{t("Effort")}</Label>
 									<PresetBucketSelect
 										id="new-preset-bucket"
 										value={newBucket}

@@ -88,8 +88,8 @@ export const OneOffTaskModal = ({
 						/>
 					</div>
 					<div className="space-y-2">
-						<p className="text-xs font-medium text-muted-foreground">{t("Bucket")}</p>
-						<div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label={t("Bucket")}>
+						<p className="text-xs font-medium text-muted-foreground">{t("Effort")}</p>
+						<div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label={t("Effort")}>
 							{localizedBuckets.map((bucket) => {
 								const isSelected = taskBucket === bucket.key;
 								return (

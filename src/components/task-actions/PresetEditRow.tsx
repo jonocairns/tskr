@@ -138,7 +138,7 @@ const PresetEditForm = ({
 				</div>
 				<div className="space-y-2">
 					<Label htmlFor={`${id}-bucket`} className="text-xs text-muted-foreground">
-						{t("Bucket")}
+						{t("Effort")}
 					</Label>
 					<PresetBucketSelect
 						id={`${id}-bucket`}
@@ -151,7 +151,7 @@ const PresetEditForm = ({
 				{canEditApprovalOverride ? (
 					<div className="space-y-2">
 						<Label htmlFor={`${id}-approval`} className="text-xs text-muted-foreground">
-							{t("Approval override")}
+							{t("Approval")}
 						</Label>
 						<PresetApprovalOverrideSelect
 							id={`${id}-approval`}

@@ -267,8 +267,8 @@ export const PresetActionsDrawer = ({
 				/>
 			</div>
 			<div className="space-y-2">
-				<p className="text-xs font-medium text-muted-foreground">{t("Bucket")}</p>
-				<div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label={t("Bucket")}>
+				<p className="text-xs font-medium text-muted-foreground">{t("Effort")}</p>
+				<div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="radiogroup" aria-label={t("Effort")}>
 					{localizedBuckets.map((bucket) => {
 						const isSelected = customBucket === bucket.key;
 						return (
@@ -303,7 +303,7 @@ export const PresetActionsDrawer = ({
 			</div>
 			{canEditApprovalOverride ? (
 				<div className="space-y-2">
-					<p className="text-xs font-medium text-muted-foreground">{t("Approval override")}</p>
+					<p className="text-xs font-medium text-muted-foreground">{t("Approval")}</p>
 					<PresetApprovalOverrideSelect
 						value={customApprovalOverride}
 						onChange={setCustomApprovalOverride}
