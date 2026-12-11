@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.17.0](https://github.com/jonocairns/tskr/compare/1.16.0...1.17.0) (2026-12-11)
+
+
+### Features
+
+* **pwa:** show a tskr launch screen on iOS instead of black ([#243](https://github.com/jonocairns/tskr/issues/243)) ([0f81073](https://github.com/jonocairns/tskr/commit/0f8107387610c46a00a906f66c662cb3c55c20cf))
+
 ## [1.16.0](https://github.com/jonocairns/tskr/compare/1.15.0...1.16.0) (2026-12-10)
 
 
