@@ -43,6 +43,9 @@ export const metadata: Metadata = {
 		statusBarStyle: "default",
 		startupImage: appleStartupImages,
 	},
+	// Next emits only the standard mobile-web-app-capable for `capable`; iOS still needs Apple's tag
+	// before it will use the startup images.
+	other: { "apple-mobile-web-app-capable": "yes" },
 	icons: process.env.NODE_ENV === "development" ? devIcons : prodIcons,
 };
 
