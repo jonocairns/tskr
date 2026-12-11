@@ -59,3 +59,5 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+- iOS ignores the manifest's background colour on launch, so `public/splash` holds `apple-touch-startup-image` PNGs (light and dark, one per iPhone screen size, portrait) listed in `src/lib/appleSplashScreens.json`. iOS shows black for any device without an exact size match. After changing that list, the theme background/foreground colours, or `icon.svg`, run `pnpm splash:generate` and commit the images; a Jest test fails on missing, wrong-size, or stale files. iOS caches launch images when the app is added to the home screen, so changes need a re-add.
