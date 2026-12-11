@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { getServerSession } from "next-auth";
 
 import { Providers } from "@/components/Providers";
+import { appleStartupImages } from "@/lib/appleSplashScreens";
 import { authOptions } from "@/lib/auth";
 import { getCspNonce } from "@/lib/cspNonce";
 import "./globals.css";
@@ -40,6 +41,7 @@ export const metadata: Metadata = {
 		capable: true,
 		title: "tskr",
 		statusBarStyle: "default",
+		startupImage: appleStartupImages,
 	},
 	icons: process.env.NODE_ENV === "development" ? devIcons : prodIcons,
 };
