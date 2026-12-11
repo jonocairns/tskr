@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.17.1](https://github.com/jonocairns/tskr/compare/1.17.0...1.17.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **pwa:** add the Apple web-app meta tag iOS needs for launch images ([#246](https://github.com/jonocairns/tskr/issues/246)) ([cff6aad](https://github.com/jonocairns/tskr/commit/cff6aad8c8eafd1da0fa18d2a20aec1e26f4e171))
+
 ## [1.17.0](https://github.com/jonocairns/tskr/compare/1.16.0...1.17.0) (2026-12-11)
 
 
